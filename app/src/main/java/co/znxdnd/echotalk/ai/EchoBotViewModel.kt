@@ -21,6 +21,7 @@ import kotlinx.coroutines.withTimeout
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "EchoBotViewModel"
 
@@ -116,7 +117,7 @@ class EchoBotViewModel(
         createModelFor(GeminiModel.FLASH)
     }
 
-    private val modelCache = mutableMapOf<GeminiModel, GenerativeModel>()
+    private val modelCache = ConcurrentHashMap<GeminiModel, GenerativeModel>()
 
     private fun getModel(model: GeminiModel): GenerativeModel {
         if (model == GeminiModel.FLASH) return defaultGenerativeModel
@@ -290,9 +291,9 @@ class EchoBotViewModel(
             } catch (e: CancellationException) {
                 // ALWAYS re-throw CancellationException to preserve cooperative coroutine cancellation
                 throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "EchoBot inference failed", e)
-                val errorMsg = e.localizedMessage ?: "Unable to connect to EchoBot."
+            } catch (t: Throwable) {
+                Log.e(TAG, "EchoBot inference failed", t)
+                val errorMsg = t.localizedMessage ?: "Unable to connect to EchoBot."
                 updateModelMessage(
                     modelMessageId,
                     "My connection hit a hiccup: $errorMsg. Let me know if you want to try again!",

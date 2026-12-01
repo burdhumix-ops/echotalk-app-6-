@@ -53,6 +53,7 @@ import androidx.core.content.ContextCompat
 import co.znxdnd.echotalk.R
 import co.znxdnd.echotalk.image.*
 import co.znxdnd.echotalk.utils.EchoHapticManager
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -824,7 +825,7 @@ fun PhotoEditorDialog(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = String.format("%.2f", currentVal),
+                                        text = String.format(Locale.US, "%.2f", currentVal),
                                         color = Color(0xFF38BDF8),
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold

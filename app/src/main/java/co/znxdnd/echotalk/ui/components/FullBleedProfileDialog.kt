@@ -43,6 +43,7 @@ import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
 import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
 import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
 import co.znxdnd.echotalk.ui.theme.ThemeManager
@@ -404,7 +405,7 @@ fun FullBleedProfileDialog(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(20.dp))
                                 .clickable {
-                                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                    view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                                     repository.sendFriendRequest(user.id)
                                 },
                             shape = RoundedCornerShape(20.dp),
@@ -783,7 +784,7 @@ fun FullBleedProfileDialog(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(14.dp))
                                             .clickable {
-                                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                                view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                                                 repository.sendVirtualGift(user.id, gift.name, gift.emoji)
                                                 Toast.makeText(context, "Sent ${gift.emoji} ${gift.name} to ${user.name}!", Toast.LENGTH_SHORT).show()
                                                 showGiftSheet = false

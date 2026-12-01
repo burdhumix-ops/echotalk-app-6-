@@ -391,9 +391,7 @@ class EchoHapticManager private constructor(context: Context? = null) {
             }
         } catch (_: Throwable) {
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib.vibrate(effect)
-                }
+                vib.vibrate(effect)
             } catch (_: Throwable) {}
         }
     }

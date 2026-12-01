@@ -5,8 +5,10 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.util.Log
+import co.znxdnd.echotalk.utils.ResilienceGuardian
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
@@ -58,6 +60,9 @@ class ChessSoundManager private constructor(private val context: Context? = null
 
     // Quiet/muted by default as specified by Prompt 4
     private val isMutedState = AtomicBoolean(true)
+    private val audioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + ResilienceGuardian.safeScopeExceptionHandler(TAG)
+    )
 
     private val selectBuffers: List<ShortArray> by lazy {
         listOf(0.96, 1.0, 1.05).map { pitch -> generateTone(28, 420.0 * pitch, 520.0 * pitch, 0.04) }
@@ -294,7 +299,7 @@ class ChessSoundManager private constructor(private val context: Context? = null
 
     private fun playPcmBuffer(buffer: ShortArray) {
         if (isMutedState.get()) return
-        CoroutineScope(Dispatchers.Default).launch {
+        audioScope.launch {
             try {
                 val bufferSize = buffer.size * 2
                 val audioTrack = AudioTrack.Builder()

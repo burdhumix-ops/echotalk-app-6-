@@ -53,6 +53,7 @@ import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.components.BlueTickBadge
+import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.ui.components.EchoAnimations
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
@@ -825,7 +826,7 @@ fun DiscoverProfileCard(
                         isPressed = false
                     },
                     onTap = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                         onCardClick()
                     }
                 )
@@ -1065,7 +1066,7 @@ fun DiscoverProfileCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                                 onAddFriendClick()
                             },
                         shape = RoundedCornerShape(12.dp),

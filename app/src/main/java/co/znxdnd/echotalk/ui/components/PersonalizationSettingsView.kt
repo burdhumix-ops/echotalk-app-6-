@@ -40,6 +40,7 @@ import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
+import java.util.Locale
 import java.util.UUID
 
 /**
@@ -1326,7 +1327,7 @@ fun ThemeEditorDialog(
                                 color = if (textContrastRatio >= 4.0f) Color(0xFF10B981) else Color(0xFFF59E0B)
                             ) {
                                 Text(
-                                    text = String.format("WCAG: %.1f:1 %s", textContrastRatio, if (textContrastRatio >= 4.0f) "✓ PASS" else "AUTO-SAFE"),
+                                    text = String.format(Locale.US, "WCAG: %.1f:1 %s", textContrastRatio, if (textContrastRatio >= 4.0f) "✓ PASS" else "AUTO-SAFE"),
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,

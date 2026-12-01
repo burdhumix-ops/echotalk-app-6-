@@ -189,10 +189,11 @@ class OfflineQueueManager private constructor(
     private val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
 
     val pendingTasks: Flow<List<PendingQueueEntity>> = _activeOwnerId.flatMapLatest { ownerId ->
-        if (!isValidAccountOwner(ownerId)) {
+        val validOwner = ownerId?.takeIf { isValidAccountOwner(it) }
+        if (validOwner == null) {
             flowOf(emptyList())
         } else {
-            dao.getPendingForOwnerFlow(ownerId!!)
+            dao.getPendingForOwnerFlow(validOwner)
         }
     }.catch { err ->
         Log.w(TAG, "Pending queue observation fallback: ${err.message}")
@@ -241,10 +242,10 @@ class OfflineQueueManager private constructor(
                         Log.i(TAG, "Network connection restored. Auto-healing realtime and pending queue...")
                         _isConnected.value = true
                         ResilienceGuardian.onNetworkRestored()
-                        val ownerId = resolveActiveOwnerId()
-                        if (isValidAccountOwner(ownerId) && SupabaseConfig.isConfigured) {
+                        val ownerId = resolveActiveOwnerId()?.takeIf { isValidAccountOwner(it) }
+                        if (ownerId != null && SupabaseConfig.isConfigured) {
                             scope.launch {
-                                dao.clearRetryDelaysForOwner(ownerId!!)
+                                dao.clearRetryDelaysForOwner(ownerId)
                                 flushQueue()
                             }
                         }
@@ -262,10 +263,10 @@ class OfflineQueueManager private constructor(
     }
 
     suspend fun recoverStuckTasks(ownerAccountId: String? = resolveActiveOwnerId()): Int {
-        if (!isValidAccountOwner(ownerAccountId)) return 0
+        val validOwner = ownerAccountId?.takeIf { isValidAccountOwner(it) } ?: return 0
         return try {
             val staleBefore = nowProvider() - STALE_CLAIM_TIMEOUT_MS
-            dao.releaseStaleClaimsForOwner(ownerAccountId!!, staleBefore)
+            dao.releaseStaleClaimsForOwner(validOwner, staleBefore)
         } catch (e: Exception) {
             Log.w(TAG, "Queue task recovery warning: ${e.message}")
             0
@@ -497,10 +498,8 @@ class OfflineQueueManager private constructor(
         }
 
         return flushMutex.withLock {
-            val activeOwnerAtStart = resolveActiveOwnerId()
-            if (!isValidAccountOwner(activeOwnerAtStart)) {
-                return@withLock 0
-            }
+            val activeOwnerAtStart = resolveActiveOwnerId()?.takeIf { isValidAccountOwner(it) }
+                ?: return@withLock 0
 
             _isFlushing.value = true
             var dispatchedCount = 0
@@ -508,7 +507,7 @@ class OfflineQueueManager private constructor(
                 val nowMs = nowProvider()
                 val claimToken = UUID.randomUUID().toString()
                 val claimedBatch = dao.claimNextBatch(
-                    ownerAccountId = activeOwnerAtStart!!,
+                    ownerAccountId = activeOwnerAtStart,
                     claimToken = claimToken,
                     nowMs = nowMs,
                     staleBeforeMs = nowMs - STALE_CLAIM_TIMEOUT_MS,
@@ -729,39 +728,39 @@ class OfflineQueueManager private constructor(
     }
 
     suspend fun clearQueueForOwner(ownerAccountId: String? = resolveActiveOwnerId()) {
-        if (!isValidAccountOwner(ownerAccountId)) return
-        dao.clearAllForOwner(ownerAccountId!!)
+        val validOwner = ownerAccountId?.takeIf { isValidAccountOwner(it) } ?: return
+        dao.clearAllForOwner(validOwner)
     }
 
     suspend fun clearQueue() {
-        val ownerId = resolveActiveOwnerId()
-        if (isValidAccountOwner(ownerId)) {
-            dao.clearAllForOwner(ownerId!!)
+        val ownerId = resolveActiveOwnerId()?.takeIf { isValidAccountOwner(it) }
+        if (ownerId != null) {
+            dao.clearAllForOwner(ownerId)
         }
     }
 
     suspend fun getPendingCount(ownerAccountId: String? = resolveActiveOwnerId()): Int {
-        if (!isValidAccountOwner(ownerAccountId)) return 0
-        return dao.getPendingForOwnerList(ownerAccountId!!).size
+        val validOwner = ownerAccountId?.takeIf { isValidAccountOwner(it) } ?: return 0
+        return dao.getPendingForOwnerList(validOwner).size
     }
 
     suspend fun getRetryableCount(ownerAccountId: String? = resolveActiveOwnerId()): Int {
-        if (!isValidAccountOwner(ownerAccountId)) return 0
-        return dao.countRetryableForOwner(ownerAccountId!!, MAX_RETRY_ATTEMPTS)
+        val validOwner = ownerAccountId?.takeIf { isValidAccountOwner(it) } ?: return 0
+        return dao.countRetryableForOwner(validOwner, MAX_RETRY_ATTEMPTS)
     }
 
     suspend fun getPendingTasksForOwner(ownerAccountId: String? = resolveActiveOwnerId()): List<PendingQueueEntity> {
-        if (!isValidAccountOwner(ownerAccountId)) return emptyList()
-        return dao.getPendingForOwnerList(ownerAccountId!!)
+        val validOwner = ownerAccountId?.takeIf { isValidAccountOwner(it) } ?: return emptyList()
+        return dao.getPendingForOwnerList(validOwner)
     }
 
     fun setSimulatedConnected(connected: Boolean) {
         _isConnected.value = connected
         if (connected) {
-            val ownerId = resolveActiveOwnerId()
-            if (isValidAccountOwner(ownerId)) {
+            val ownerId = resolveActiveOwnerId()?.takeIf { isValidAccountOwner(it) }
+            if (ownerId != null) {
                 scope.launch {
-                    dao.clearRetryDelaysForOwner(ownerId!!)
+                    dao.clearRetryDelaysForOwner(ownerId)
                     if (!isTestHarness) {
                         flushQueue()
                     }

@@ -2114,7 +2114,7 @@ private fun SettingsNotificationsPage(
         item {
             Button(
                 onClick = {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                     FcmNotificationManager.simulateIncomingPush(
                         context = context,
                         senderName = "Elena Rostova",

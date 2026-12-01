@@ -147,8 +147,9 @@ class SoundEffectManager private constructor(context: Context? = null) {
         if (isMutedState.get()) return 0
 
         // Lazily re-check context if available
-        if (soundIdMap.isEmpty() && appContext != null) {
-            loadPrebundledAudio(appContext!!)
+        val ctx = appContext
+        if (soundIdMap.isEmpty() && ctx != null) {
+            loadPrebundledAudio(ctx)
         }
 
         val pool = soundPool

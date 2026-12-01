@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
 import kotlinx.coroutines.delay
 import java.io.File
@@ -129,11 +130,9 @@ fun VoiceNotePlayer(
                     setOnPreparedListener { player ->
                         val targetMs = (player.duration * fromFraction.coerceIn(0f, 0.98f)).roundToInt()
                         if (targetMs > 0) player.seekTo(targetMs)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            try {
-                                player.playbackParams = player.playbackParams.setSpeed(playbackSpeed)
-                            } catch (_: Throwable) {}
-                        }
+                        try {
+                            player.playbackParams = player.playbackParams.setSpeed(playbackSpeed)
+                        } catch (_: Throwable) {}
                         player.start()
                         isPlaying = true
                     }
@@ -141,7 +140,7 @@ fun VoiceNotePlayer(
                         isPlaying = false
                         progress = 0f
                         releaseMediaPlayer()
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                     }
                     setOnErrorListener { _, _, _ ->
                         releaseMediaPlayer()
@@ -173,7 +172,7 @@ fun VoiceNotePlayer(
             onCompletion = {
                 isPlaying = false
                 progress = 0f
-                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
             }
         )
     }
@@ -315,7 +314,7 @@ fun VoiceNotePlayer(
                             1.5f -> 2f
                             else -> 1f
                         }
-                        if (isPlaying && activeMediaPlayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        if (isPlaying && activeMediaPlayer != null) {
                             try {
                                 activeMediaPlayer?.let { mp ->
                                     mp.playbackParams = mp.playbackParams.setSpeed(playbackSpeed)

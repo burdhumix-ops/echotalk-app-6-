@@ -95,8 +95,7 @@ class EchoTalkRepository private constructor() {
             }
     }
 
-    private val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
-    private fun now(): String = timeFormat.format(Date())
+    private fun now(): String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
     private val _sessionMode = MutableStateFlow(SessionMode.SIGNED_OUT)
     val sessionMode: StateFlow<SessionMode> = _sessionMode.asStateFlow()
@@ -2399,7 +2398,9 @@ class EchoTalkRepository private constructor() {
     fun triggerSimulatedTyping(partnerId: String, durationMs: Long = 2500L, responseText: String? = null) {
         if (!_settings.value.typingIndicators) return
         val expectedOwner = resolveCanonicalAccountId()
-        CoroutineScope(sessionJob + Dispatchers.Main).launch {
+        CoroutineScope(
+            sessionJob + Dispatchers.Main + ResilienceGuardian.safeScopeExceptionHandler("EchoTalkRepoTyping")
+        ).launch {
             setParticipantTyping(partnerId, true)
             kotlinx.coroutines.delay(durationMs)
             setParticipantTyping(partnerId, false)

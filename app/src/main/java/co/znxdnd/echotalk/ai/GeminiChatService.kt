@@ -12,6 +12,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "GeminiChatService"
 
@@ -26,7 +27,7 @@ data class ChatTurn(
 class GeminiChatService {
 
     // Cache generative models by role and model name
-    private val models = mutableMapOf<String, GenerativeModel>()
+    private val models = ConcurrentHashMap<String, GenerativeModel>()
 
     private fun getModel(role: AiRole, model: GeminiModel): GenerativeModel {
         val key = "${role.id}_${model.modelName}"
@@ -50,8 +51,6 @@ class GeminiChatService {
         history: List<ChatTurn>,
         userMessage: String
     ): Flow<String> = flow {
-        val generativeModel = getModel(role, model)
-
         // Build multi-turn history contents
         val historyContents = history.mapNotNull { turn ->
             when (turn.role) {
@@ -62,6 +61,7 @@ class GeminiChatService {
         }
 
         try {
+            val generativeModel = getModel(role, model)
             val chat = generativeModel.startChat(history = historyContents)
             withTimeout(60_000L) {
                 chat.sendMessageStream(userMessage).collect { chunk ->
@@ -76,9 +76,9 @@ class GeminiChatService {
             emit("\n[Response timed out after 60 seconds. Please try again.]")
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Gemini generation failed: ${e.message}", e)
-            emit("\n[Gemini Error: ${e.localizedMessage ?: "Unable to complete request"}]")
+        } catch (t: Throwable) {
+            Log.e(TAG, "Gemini generation failed: ${t.message}", t)
+            emit("\n[Gemini Error: ${t.localizedMessage ?: "Unable to complete request"}]")
         }
     }
 
@@ -94,8 +94,8 @@ class GeminiChatService {
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Quick reply fallback: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Quick reply fallback: ${t.message}")
             "Got it!"
         }
     }

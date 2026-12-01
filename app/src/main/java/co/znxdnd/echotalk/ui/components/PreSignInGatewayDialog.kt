@@ -32,6 +32,7 @@ import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
 import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
 import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.utils.EchoHapticManager
 
 /**
  * Debug-only local UI preview modal.
@@ -135,7 +136,7 @@ fun PreSignInGatewayDialog(
 
                 Button(
                     onClick = {
-                        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                         val result = repository.enterDebugDemoPreview(isDebugBuild = BuildConfig.DEBUG)
                         result.onSuccess { previewUser ->
                             onAccessGranted(previewUser.id)

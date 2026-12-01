@@ -7,9 +7,10 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.ToneGenerator
 import android.util.Log
+import co.znxdnd.echotalk.utils.ResilienceGuardian
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -50,6 +51,10 @@ class AudioEffectManager private constructor(private val context: Context? = nul
         fun playToneGeneratorBeep(toneType: Int = ToneGenerator.TONE_PROP_BEEP, durationMs: Int = 120) =
             getInstance().playToneGeneratorBeep(toneType, durationMs)
     }
+
+    private val audioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + ResilienceGuardian.safeScopeExceptionHandler(TAG)
+    )
 
     // Pre-computed PCM buffers for instantaneous playback (<1ms trigger time)
     val sendSoundBuffer: ShortArray by lazy { generateSendTone() }
@@ -337,7 +342,7 @@ class AudioEffectManager private constructor(private val context: Context? = nul
      * Plays a hardware-accelerated ToneGenerator beep using Android's native ToneGenerator.
      */
     fun playToneGeneratorBeep(toneType: Int = ToneGenerator.TONE_PROP_BEEP, durationMs: Int = 120) {
-        CoroutineScope(Dispatchers.Default).launch {
+        audioScope.launch {
             try {
                 val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 80)
                 toneGen.startTone(toneType, durationMs)
@@ -352,7 +357,7 @@ class AudioEffectManager private constructor(private val context: Context? = nul
     }
 
     private fun playPcmBuffer(buffer: ShortArray) {
-        CoroutineScope(Dispatchers.Default).launch {
+        audioScope.launch {
             try {
                 val bufferSize = buffer.size * 2
                 val audioTrack = AudioTrack.Builder()

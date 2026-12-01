@@ -23,6 +23,7 @@ import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
+import co.znxdnd.echotalk.utils.ResilienceGuardian
 import co.znxdnd.echotalk.worker.BackgroundExperienceWorker
 import co.znxdnd.echotalk.worker.SyncWorker
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
@@ -34,6 +35,7 @@ import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -261,7 +263,11 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                         _authError.value = msg
                         return@withContext Result.failure(Exception(msg, supaResult.exceptionOrNull()))
                     }
-                    val supaUser = supaResult.getOrNull()!!
+                    val supaUser = supaResult.getOrNull()
+                        ?: return@withContext Result.failure(
+                            IllegalStateException("Supabase Google sign-in returned no user")
+                                .also { _authError.value = it.message }
+                        )
                     _supabaseUserId.value = supaUser.id
                 }
 
@@ -1042,8 +1048,10 @@ class FirebaseAuthManager private constructor(private val context: Context) {
      */
     fun signOut() {
         clearLocalAndRealtimeSessionState()
-        CoroutineScope(Dispatchers.IO).launch {
-            supabaseAuth.signOut()
+        CoroutineScope(
+            SupervisorJob() + Dispatchers.IO + ResilienceGuardian.safeScopeExceptionHandler(TAG)
+        ).launch {
+            runCatching { supabaseAuth.signOut() }
         }
         try {
             firebaseAuth?.signOut()

@@ -168,11 +168,11 @@ fun PasscodeDialog(
                                 val result = repository.verifyAndUnlockRoleGateway()
                                 isVerifying = false
                                 result.onSuccess { verifiedRole ->
-                                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                    view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                                     onRoleGranted(verifiedRole)
                                     onDismiss()
                                 }.onFailure { err ->
-                                    view.performHapticFeedback(HapticFeedbackConstants.REJECT)
+                                    view.performHapticFeedback(EchoHapticManager.HAPTIC_REJECT)
                                     EchoHapticManager.getInstance(context).performAlertReceived(view)
                                     errorMessage = err.message ?: "Admin or owner account role required."
                                 }
@@ -221,7 +221,7 @@ fun PasscodeDialog(
 
                     Button(
                         onClick = {
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                             repository.lockRoleGateway()
                             onDismiss()
                         },

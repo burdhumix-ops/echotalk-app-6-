@@ -103,7 +103,7 @@ fun AppLockScreenOverlay(
         if (next.length == expectedLength) {
             when (val res = appLockManager.verifyPin(next)) {
                 is AppLockManager.PinVerifyResult.Success -> {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                     enteredPin = ""
                     errorMessage = null
                 }

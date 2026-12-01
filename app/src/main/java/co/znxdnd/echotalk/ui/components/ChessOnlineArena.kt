@@ -718,7 +718,13 @@ fun ChessOnlineArenaView(
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, "Play ${selectedPreset.label} Chess with me on EchoTalks! $shareUrl (Code: ${invite.code})")
                                             }
-                                            context.startActivity(Intent.createChooser(sendIntent, "Share Chess Invite"))
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(sendIntent, "Share Chess Invite"))
+                                            }.onFailure {
+                                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                cm?.setPrimaryClip(ClipData.newPlainText("Chess Invite", shareUrl))
+                                                statusBanner = "Invite link copied!"
+                                            }
                                         }) {
                                             Icon(Icons.Default.Share, contentDescription = "Share Invite", modifier = Modifier.size(18.dp))
                                         }

@@ -66,6 +66,7 @@ import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
 import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
 import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.getCountryFlag
 import co.znxdnd.echotalk.utils.getGenderIcon
 
@@ -1037,7 +1038,7 @@ fun ProfileScreen(
                                 Toast.makeText(context, "Please choose or provide a photo first", Toast.LENGTH_SHORT).show()
                                 return@Button
                             }
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                            view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
                             // Once legit, automatically confirm
                             val success = repository.submitVerificationRequest(
                                 userId = currentUser.id,

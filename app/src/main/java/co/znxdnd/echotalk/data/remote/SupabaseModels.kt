@@ -372,8 +372,6 @@ data class LiveKitTokenResponse(
 
 object SupabaseMappers {
 
-    private val displayTimeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
-
     fun parseIsoMillis(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null
         return try {
@@ -395,10 +393,8 @@ object SupabaseMappers {
     }
 
     fun formatDisplayTime(iso: String?): String {
-        val millis = parseIsoMillis(iso) ?: return displayTimeFormat.format(Date())
-        return synchronized(displayTimeFormat) {
-            displayTimeFormat.format(Date(millis))
-        }
+        val millis = parseIsoMillis(iso) ?: System.currentTimeMillis()
+        return SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(millis))
     }
 
     fun isExpired(expiresAtIso: String?, nowMillis: Long = System.currentTimeMillis()): Boolean {

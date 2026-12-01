@@ -5,9 +5,12 @@ import android.util.Log
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.utils.ResilienceGuardian
+import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,7 +23,9 @@ import kotlinx.coroutines.launch
 object FcmNotificationManager {
 
     private const val TAG = "FcmNotificationManager"
-    private val ioScope = CoroutineScope(Dispatchers.IO)
+    private val ioScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.IO + ResilienceGuardian.safeScopeExceptionHandler(TAG)
+    )
     private val _fcmToken = MutableStateFlow<String?>(null)
     val fcmToken: StateFlow<String?> = _fcmToken.asStateFlow()
 
@@ -29,6 +34,10 @@ object FcmNotificationManager {
         co.znxdnd.echotalk.calling.EchoCallForegroundService.createChannel(context)
 
         try {
+            if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+                Log.w(TAG, "FirebaseMessaging skipped: FirebaseApp not initialized.")
+                return
+            }
             FirebaseMessaging.getInstance().token
                 .addOnCompleteListener { task ->
                     if (task.isSuccessful) {
@@ -43,8 +52,8 @@ object FcmNotificationManager {
                         Log.w(TAG, "Fetching FCM registration token failed", task.exception)
                     }
                 }
-        } catch (e: Exception) {
-            Log.w(TAG, "FirebaseMessaging not initialized in current environment: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "FirebaseMessaging not initialized in current environment: ${t.message}")
         }
     }
 

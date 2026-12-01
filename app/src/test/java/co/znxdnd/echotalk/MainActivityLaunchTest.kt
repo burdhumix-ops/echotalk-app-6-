@@ -8,17 +8,25 @@ import android.content.res.Resources
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import co.znxdnd.echotalk.ai.GeminiChatService
 import co.znxdnd.echotalk.ai.configureAppCheck
 import co.znxdnd.echotalk.auth.FirebaseAuthManager
 import co.znxdnd.echotalk.audio.SoundEffectManager
 import co.znxdnd.echotalk.audio.UiSoundManager
 import co.znxdnd.echotalk.data.local.AppRoomDatabase
+import co.znxdnd.echotalk.data.model.GeminiModel
+import co.znxdnd.echotalk.data.model.PRESET_AI_ROLES
 import co.znxdnd.echotalk.data.remote.SupabaseAuthService
+import co.znxdnd.echotalk.data.remote.SupabaseMappers
 import co.znxdnd.echotalk.di.DatabaseModule
+import co.znxdnd.echotalk.fcm.FcmNotificationManager
 import co.znxdnd.echotalk.worker.BackgroundTaskCoordinator
 import co.znxdnd.echotalk.worker.SyncWorker
 import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -104,12 +112,7 @@ class MainActivityLaunchTest {
     fun appCheckHelper_whenFirebaseConfigured_persistsDebugTokenWhenProvided() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         FirebaseApp.clearInstancesForTest()
-        val testOptions = FirebaseOptions.Builder()
-            .setApplicationId("1:123456789:android:abcdef123456")
-            .setApiKey("test-api-key-for-unit-tests")
-            .setProjectId("echotalk-unit-tests")
-            .build()
-        val firebaseApp = FirebaseApp.initializeApp(app, testOptions)
+        val firebaseApp = FirebaseApp.initializeApp(app)
         assertNotNull(firebaseApp)
 
         val debugToken = "verified-debug-secret-999"
@@ -250,5 +253,43 @@ class MainActivityLaunchTest {
         UiSoundManager.getInstance(app).release()
         SoundEffectManager.getInstance(app).release()
         assertNotNull(SupabaseAuthService.getInstance(app))
+    }
+
+    @Test
+    fun geminiChatService_whenFirebaseUninitialized_emitsErrorAndFallbackWithoutThrowing() = runBlocking {
+        FirebaseApp.clearInstancesForTest()
+        val service = GeminiChatService()
+        val chunks = service.sendMessageStream(
+            role = PRESET_AI_ROLES.first(),
+            model = GeminiModel.FLASH,
+            history = emptyList(),
+            userMessage = "Hello"
+        ).toList()
+        assertTrue(chunks.isNotEmpty())
+        assertTrue(chunks.first().contains("Gemini Error"))
+
+        val quick = service.generateQuickReply("Ping")
+        assertEquals("Got it!", quick)
+    }
+
+    @Test
+    fun fcmNotificationManager_whenFirebaseUninitialized_initializesSafelyWithoutCrash() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        FirebaseApp.clearInstancesForTest()
+        FcmNotificationManager.initialize(app)
+        assertTrue(FirebaseApp.getApps(app).isEmpty())
+    }
+
+    @Test
+    fun supabaseMappers_formatDisplayTime_isThreadSafeUnderConcurrentCalls() = runBlocking {
+        val jobs = (0 until 64).map { idx ->
+            async(Dispatchers.Default) {
+                val formatted = SupabaseMappers.formatDisplayTime("2026-12-01T14:30:00Z")
+                assertTrue("Expected formatted time for $idx, got '$formatted'", formatted.isNotBlank())
+                formatted
+            }
+        }
+        val results = jobs.awaitAll()
+        assertEquals(64, results.size)
     }
 }
