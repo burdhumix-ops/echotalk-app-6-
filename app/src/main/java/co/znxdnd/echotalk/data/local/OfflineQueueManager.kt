@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -193,6 +194,9 @@ class OfflineQueueManager private constructor(
         } else {
             dao.getPendingForOwnerFlow(ownerId!!)
         }
+    }.catch { err ->
+        Log.w(TAG, "Pending queue observation fallback: ${err.message}")
+        emit(emptyList())
     }
 
     init {
@@ -219,7 +223,7 @@ class OfflineQueueManager private constructor(
             val activeNetwork = cm?.activeNetwork
             val caps = cm?.getNetworkCapabilities(activeNetwork)
             caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             true
         }
     }

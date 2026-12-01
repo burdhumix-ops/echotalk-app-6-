@@ -72,8 +72,12 @@ class SecurityVaultScanWorker(
                 .setInputData(inputData)
                 .build()
 
-            WorkManager.getInstance(context).enqueue(workRequest)
-            Log.d(TAG, "Enqueued security vault scan worker for: $entryId")
+            try {
+                WorkManager.getInstance(context.applicationContext).enqueue(workRequest)
+                Log.d(TAG, "Enqueued security vault scan worker for: $entryId")
+            } catch (t: Throwable) {
+                Log.w(TAG, "Security vault scan scheduling skipped cleanly: ${t.message}")
+            }
         }
 
         /**

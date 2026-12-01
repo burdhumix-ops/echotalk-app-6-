@@ -44,7 +44,7 @@ object ValidationManager {
     fun validateAuth(): ValidationResult {
         val currentUser = try {
             FirebaseAuth.getInstance().currentUser
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
         if (currentUser == null) {

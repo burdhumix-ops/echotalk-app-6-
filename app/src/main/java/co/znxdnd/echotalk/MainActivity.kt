@@ -383,7 +383,7 @@ class MainActivity : ComponentActivity() {
                         AuthScreen(
                             onAuthSuccess = { uid ->
                                 val sbUser = SupabaseAuthService.getInstance(this@MainActivity).currentUser.value
-                                val fbUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
+                                val fbUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Throwable) { null }
                                 val resolvedUid = sbUser?.id ?: fbUser?.uid ?: uid
                                 val alreadyInitializedWithHandle =
                                     resolvedUid.isNotBlank() &&
@@ -1047,7 +1047,7 @@ class MainActivity : ComponentActivity() {
             SupabaseSocialRepository.getInstance().stopGlobalPresence()
         }
         soundscapePlayer.stop()
-        co.znxdnd.echotalk.audio.SoundEffectManager.getInstance().release()
-        co.znxdnd.echotalk.audio.UiSoundManager.getInstance().release()
+        co.znxdnd.echotalk.audio.SoundEffectManager.getInstance(this).release()
+        co.znxdnd.echotalk.audio.UiSoundManager.getInstance(this).release()
     }
 }

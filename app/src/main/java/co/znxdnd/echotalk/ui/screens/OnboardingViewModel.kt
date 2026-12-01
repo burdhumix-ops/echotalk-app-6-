@@ -57,7 +57,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         val uid = SupabaseAuthService.getInstance(application).getCurrentUserIdOrNull()
             ?: try {
                 FirebaseAuth.getInstance().currentUser?.uid ?: "user_default"
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 "user_default"
             }
         val currentStep = onboardingManager.currentStep.value

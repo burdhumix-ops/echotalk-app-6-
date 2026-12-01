@@ -76,8 +76,8 @@ class SyncManager private constructor(private val context: Context) {
         try {
             SyncWorker.schedulePeriodicSync(context)
             co.znxdnd.echotalk.worker.BackgroundTaskCoordinator.initializeBackgroundSchedules(context)
-        } catch (e: Exception) {
-            Log.w(TAG, "WorkManager periodic sync setup fallback: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "WorkManager periodic sync setup fallback: ${t.message}")
         }
     }
 
@@ -90,8 +90,8 @@ class SyncManager private constructor(private val context: Context) {
             try {
                 try {
                     SyncWorker.enqueueImmediateSync(context)
-                } catch (e: Exception) {
-                    Log.w(TAG, "SyncWorker immediate queue fallback: ${e.message}")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "SyncWorker immediate queue fallback: ${t.message}")
                 }
 
                 if (!co.znxdnd.echotalk.data.remote.SupabaseConfig.isConfigured) {

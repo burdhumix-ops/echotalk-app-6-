@@ -136,7 +136,7 @@ class OnboardingManager private constructor(private val context: Context) {
         }
         val syncFirebaseUid = try {
             FirebaseAuth.getInstance().currentUser?.uid
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         }
         val explicitNonPlaceholderUid = userId?.takeIf { it.isNotBlank() && it != "u-zavier" }
@@ -206,21 +206,23 @@ class OnboardingManager private constructor(private val context: Context) {
             } else {
                 // Legacy Firestore fallback if present
                 try {
-                    val firestore = DatabaseModule.getInstance()
-                    val userDoc = firestore.collection("users").document(targetUid).get().await()
-                    if (userDoc != null && userDoc.exists()) {
-                        cloudProfileDone = userDoc.getBoolean("profileCompleted") ?: false
-                        cloudGuideDone = userDoc.getBoolean("onboardingCompleted") ?: false
-                        if (cloudProfileDone && cloudGuideDone) {
-                            setLocalProfileCompleted(targetUid, true)
-                            setLocalGuideCompleted(targetUid, true)
-                            syncTourStateForCompletedUser(targetUid)
-                            _state.value = OnboardingState.Completed(targetUid)
-                            return@launch
+                    val firestore = DatabaseModule.getInstanceOrNull()
+                    if (firestore != null) {
+                        val userDoc = firestore.collection("users").document(targetUid).get().await()
+                        if (userDoc != null && userDoc.exists()) {
+                            cloudProfileDone = userDoc.getBoolean("profileCompleted") ?: false
+                            cloudGuideDone = userDoc.getBoolean("onboardingCompleted") ?: false
+                            if (cloudProfileDone && cloudGuideDone) {
+                                setLocalProfileCompleted(targetUid, true)
+                                setLocalGuideCompleted(targetUid, true)
+                                syncTourStateForCompletedUser(targetUid)
+                                _state.value = OnboardingState.Completed(targetUid)
+                                return@launch
+                            }
                         }
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "Onboarding profile fetch warning: ${e.message}")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Onboarding profile fetch warning: ${t.message}")
                 }
             }
 

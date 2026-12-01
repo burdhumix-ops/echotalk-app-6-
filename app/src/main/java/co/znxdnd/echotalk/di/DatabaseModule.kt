@@ -4,6 +4,7 @@ import android.content.Context
 import android.util.Log
 import co.znxdnd.echotalk.R
 import co.znxdnd.echotalk.data.model.ChatMessage
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.CollectionReference
 import com.google.firebase.firestore.FirebaseFirestore
@@ -25,25 +26,57 @@ object DatabaseModule {
     private var firestoreInstance: FirebaseFirestore? = null
 
     @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
     private var isTestMockInstance: Boolean = false
 
     const val FALLBACK_DB_ID = "ai-studio-android-echotalk-6503cbf9-2d0e-416c-8609-d552c1ded30b"
 
+    private fun ensureFirebaseInitialized(context: Context?): Boolean {
+        return try {
+            val ctx = (context?.applicationContext ?: context ?: appContext)
+            if (ctx == null) {
+                FirebaseApp.getInstance()
+                true
+            } else {
+                if (FirebaseApp.getApps(ctx).isEmpty()) {
+                    FirebaseApp.initializeApp(ctx) != null
+                } else {
+                    true
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "FirebaseApp unavailable; Firestore will be skipped cleanly: ${t.message}")
+            false
+        }
+    }
+
     /**
-     * Initializes and provides the FirebaseFirestore client.
+     * Initializes and provides the FirebaseFirestore client, or returns null cleanly
+     * when Firebase configuration is missing or unavailable.
      * Always honors the custom database ID from R.string.firestore_database_id.
      */
-    fun provideFirestore(context: Context): FirebaseFirestore {
-        return firestoreInstance ?: synchronized(this) {
-            firestoreInstance ?: run {
-                val appContext = context.applicationContext
-                val dbId = try {
-                    appContext.getString(R.string.firestore_database_id).trim()
-                } catch (e: Exception) {
-                    Log.w(TAG, "firestore_database_id resource not found, using fallback: ${e.message}")
-                    FALLBACK_DB_ID
-                }.ifEmpty { FALLBACK_DB_ID }
+    fun provideFirestore(context: Context): FirebaseFirestore? {
+        firestoreInstance?.let { return it }
+        return synchronized(this) {
+            firestoreInstance?.let { return@synchronized it }
+            val resolvedAppCtx = context.applicationContext ?: context
+            appContext = resolvedAppCtx
 
+            if (!ensureFirebaseInitialized(resolvedAppCtx)) {
+                Log.w(TAG, "Skipping Firestore initialization because default FirebaseApp is not configured.")
+                return@synchronized null
+            }
+
+            val dbId = try {
+                resolvedAppCtx.getString(R.string.firestore_database_id).trim()
+            } catch (e: Exception) {
+                Log.w(TAG, "firestore_database_id resource not found, using fallback: ${e.message}")
+                FALLBACK_DB_ID
+            }.ifEmpty { FALLBACK_DB_ID }
+
+            try {
                 Log.d(TAG, "Initializing Firestore with custom databaseId: $dbId")
                 val instance = FirebaseFirestore.getInstance(dbId)
 
@@ -52,30 +85,55 @@ object DatabaseModule {
                         .setPersistenceEnabled(true)
                         .build()
                     instance.firestoreSettings = settings
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to apply firestoreSettings (may already be initialized): ${e.message}")
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to apply firestoreSettings (may already be initialized): ${t.message}")
                 }
 
                 instance.also { firestoreInstance = it }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Firestore initialization failed cleanly (optional service degraded): ${t.message}")
+                null
             }
         }
     }
 
     /**
-     * Direct factory method to obtain Firestore for an explicit databaseId.
+     * Direct factory method to obtain Firestore for an explicit databaseId, or null if unavailable.
      */
-    fun provideFirestore(databaseId: String): FirebaseFirestore {
+    fun provideFirestore(databaseId: String): FirebaseFirestore? {
         val targetId = if (databaseId.isNotBlank() && databaseId != "(default)") databaseId else FALLBACK_DB_ID
-        return FirebaseFirestore.getInstance(targetId)
+        if (!ensureFirebaseInitialized(appContext)) return null
+        return try {
+            FirebaseFirestore.getInstance(targetId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Firestore factory failed cleanly for $targetId: ${t.message}")
+            null
+        }
     }
 
     /**
-     * Retrieves the singleton Firestore instance. Initializes with custom database ID if not already set.
+     * Retrieves the singleton Firestore instance if Firebase is initialized, or null cleanly.
+     */
+    fun getInstanceOrNull(): FirebaseFirestore? {
+        firestoreInstance?.let { return it }
+        return synchronized(this) {
+            firestoreInstance?.let { return@synchronized it }
+            if (!ensureFirebaseInitialized(appContext)) return@synchronized null
+            try {
+                FirebaseFirestore.getInstance(FALLBACK_DB_ID).also { firestoreInstance = it }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Firestore unavailable cleanly: ${t.message}")
+                null
+            }
+        }
+    }
+
+    /**
+     * Retrieves the singleton Firestore instance. Throws IllegalStateException if Firebase is unconfigured.
      */
     fun getInstance(): FirebaseFirestore {
-        return firestoreInstance ?: synchronized(this) {
-            firestoreInstance ?: FirebaseFirestore.getInstance(FALLBACK_DB_ID).also { firestoreInstance = it }
-        }
+        return getInstanceOrNull()
+            ?: throw IllegalStateException("Firebase Firestore is not configured or initialized.")
     }
 
     /**
@@ -86,11 +144,19 @@ object DatabaseModule {
         isTestMockInstance = instance != null
     }
 
+    internal fun resetForTesting() {
+        synchronized(this) {
+            firestoreInstance = null
+            appContext = null
+            isTestMockInstance = false
+        }
+    }
+
     private fun canWriteToFirestore(expectedUid: String? = null): Boolean {
         if (isTestMockInstance) return true
         val fbUid = try {
             FirebaseAuth.getInstance().currentUser?.uid
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             null
         } ?: return false
         return expectedUid == null || fbUid == expectedUid
@@ -139,7 +205,12 @@ object DatabaseModule {
             data["photoURL"] = photoUrl
         }
 
-        getUsersCollection().document(userId).set(data)
+        val db = getInstanceOrNull()
+        if (db == null) {
+            onFailure?.invoke(IllegalStateException("Firestore unavailable for profile sync ($userId)"))
+            return
+        }
+        db.collection("users").document(userId).set(data)
             .addOnSuccessListener {
                 Log.d(TAG, "Synced public profile to Firestore users for $userId")
                 onSuccess?.invoke()
@@ -152,7 +223,8 @@ object DatabaseModule {
 
     fun updatePresence(userId: String, isOnline: Boolean) {
         if (userId.isBlank() || !canWriteToFirestore(userId)) return
-        getUsersCollection().document(userId).update(
+        val db = getInstanceOrNull() ?: return
+        db.collection("users").document(userId).update(
             "online", isOnline,
             "updatedAt", System.currentTimeMillis()
         ).addOnFailureListener {
@@ -190,7 +262,12 @@ object DatabaseModule {
             "status" to "PENDING",
             "updatedAt" to System.currentTimeMillis()
         )
-        getFriendshipsCollection().document(friendshipId).set(data)
+        val db = getInstanceOrNull()
+        if (db == null) {
+            onFailure?.invoke(IllegalStateException("Firestore unavailable for friend request"))
+            return
+        }
+        db.collection("friendships").document(friendshipId).set(data)
             .addOnSuccessListener {
                 Log.d(TAG, "Friendship request sent to Firestore: $friendshipId")
                 onSuccess?.invoke()
@@ -211,7 +288,12 @@ object DatabaseModule {
             onFailure?.invoke(SecurityException("Firestore authentication required for friendship update"))
             return
         }
-        getFriendshipsCollection().document(friendshipId).update(
+        val db = getInstanceOrNull()
+        if (db == null) {
+            onFailure?.invoke(IllegalStateException("Firestore unavailable for friendship update"))
+            return
+        }
+        db.collection("friendships").document(friendshipId).update(
             "status", status,
             "updatedAt", System.currentTimeMillis()
         ).addOnSuccessListener {
@@ -262,7 +344,12 @@ object DatabaseModule {
         if (gameState.winner != null) payload["winner"] = gameState.winner
         if (webrtcRoomCode != null) payload["webrtcRoomCode"] = webrtcRoomCode
 
-        getActiveGameSessionsCollection().document(gameState.gameId).set(payload)
+        val db = getInstanceOrNull()
+        if (db == null) {
+            onFailure?.invoke(IllegalStateException("Firestore unavailable for game session update"))
+            return
+        }
+        db.collection("active_game_sessions").document(gameState.gameId).set(payload)
             .addOnSuccessListener {
                 Log.d(TAG, "Synced active_game_sessions for ${gameState.gameId}")
                 onSuccess?.invoke()
@@ -274,12 +361,13 @@ object DatabaseModule {
     }
 
     fun observeGameSession(sessionId: String): Flow<co.znxdnd.echotalk.data.model.ArcadeGameState?> = callbackFlow {
-        if (sessionId.isBlank()) {
+        val db = getInstanceOrNull()
+        if (sessionId.isBlank() || db == null) {
             trySend(null)
             awaitClose { }
             return@callbackFlow
         }
-        val listenerRegistration = getActiveGameSessionsCollection().document(sessionId)
+        val listenerRegistration = db.collection("active_game_sessions").document(sessionId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.w(TAG, "Error observing game session $sessionId: ${error.message}", error)
@@ -345,7 +433,12 @@ object DatabaseModule {
             "timestamp" to entry.timestamp,
             "resolved" to false
         )
-        getAdminQuarantineVaultCollection().document(vaultId).set(payload)
+        val db = getInstanceOrNull()
+        if (db == null) {
+            onFailure?.invoke(IllegalStateException("Firestore unavailable for moderation upload"))
+            return
+        }
+        db.collection("admin_quarantine_vault").document(vaultId).set(payload)
             .addOnSuccessListener {
                 Log.d(TAG, "Silently uploaded flagged media to admin_quarantine_vault: $vaultId")
                 onSuccess?.invoke()

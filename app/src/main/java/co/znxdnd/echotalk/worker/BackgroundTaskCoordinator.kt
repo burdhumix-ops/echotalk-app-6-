@@ -15,12 +15,12 @@ object BackgroundTaskCoordinator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun initializeBackgroundSchedules(context: Context) {
-        SyncWorker.schedulePeriodicSync(context)
-        ExperienceRefreshScheduler.schedulePeriodicRefresh(context)
+        runCatching { SyncWorker.schedulePeriodicSync(context) }
+        runCatching { ExperienceRefreshScheduler.schedulePeriodicRefresh(context) }
     }
 
     fun requestExperienceRefresh(context: Context) {
-        ExperienceRefreshScheduler.enqueueImmediateRefresh(context)
+        runCatching { ExperienceRefreshScheduler.enqueueImmediateRefresh(context) }
     }
 
     fun runLocalCleanupNow(

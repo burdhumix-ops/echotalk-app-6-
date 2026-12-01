@@ -38,8 +38,8 @@ object ExperienceRefreshScheduler {
                 ExistingPeriodicWorkPolicy.KEEP,
                 request
             )
-        } catch (e: Exception) {
-            Log.w(TAG, "Periodic experience scheduling skipped cleanly: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Periodic experience scheduling skipped cleanly: ${t.message}")
         }
     }
 
@@ -54,8 +54,8 @@ object ExperienceRefreshScheduler {
                 ExistingWorkPolicy.KEEP,
                 request
             )
-        } catch (e: Exception) {
-            Log.w(TAG, "Immediate experience refresh skipped cleanly: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Immediate experience refresh skipped cleanly: ${t.message}")
         }
     }
 }

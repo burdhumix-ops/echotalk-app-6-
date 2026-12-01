@@ -124,24 +124,73 @@ abstract class AppRoomDatabase : RoomDatabase() {
                 )
 
                 val chatCols = existingColumns(db, "chat_messages")
+                addColumnIfMissing(db, "chat_messages", chatCols, "conversationId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "chat_messages", chatCols, "sender", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "chat_messages", chatCols, "text", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "chat_messages", chatCols, "timestamp", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "chat_messages", chatCols, "timestampMillis", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "status", "TEXT NOT NULL DEFAULT 'seen'")
+                addColumnIfMissing(db, "chat_messages", chatCols, "isViewOnce", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "viewed", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "isDoodle", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "mediaUrl", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "isAudio", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "audioDuration", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "audioWaveformCsv", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "chat_messages", chatCols, "isChallenge", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeGameId", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeGameTitle", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeChallenger", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeOpponent", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeStatus", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeId", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeCode", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeTimeControl", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengePreferredColor", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeExpiresAtMs", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "chat_messages", chatCols, "challengeKind", "TEXT")
+                addColumnIfMissing(db, "chat_messages", chatCols, "reactionsRaw", "TEXT NOT NULL DEFAULT ''")
                 addColumnIfMissing(db, "chat_messages", chatCols, "isSticker", "INTEGER NOT NULL DEFAULT 0")
                 addColumnIfMissing(db, "chat_messages", chatCols, "isGif", "INTEGER NOT NULL DEFAULT 0")
                 addColumnIfMissing(db, "chat_messages", chatCols, "stickerPackId", "TEXT")
                 addColumnIfMissing(db, "chat_messages", chatCols, "isForwarded", "INTEGER NOT NULL DEFAULT 0")
                 addColumnIfMissing(db, "chat_messages", chatCols, "forwardedFrom", "TEXT")
-                addColumnIfMissing(db, "chat_messages", chatCols, "challengeTimeControl", "TEXT")
-                addColumnIfMissing(db, "chat_messages", chatCols, "challengePreferredColor", "TEXT")
-                addColumnIfMissing(db, "chat_messages", chatCols, "challengeExpiresAtMs", "INTEGER NOT NULL DEFAULT 0")
-                addColumnIfMissing(db, "chat_messages", chatCols, "challengeKind", "TEXT")
 
                 val queueCols = existingColumns(db, "pending_queue")
                 addColumnIfMissing(db, "pending_queue", queueCols, "taskType", "TEXT NOT NULL DEFAULT 'MESSAGE'")
+                addColumnIfMissing(db, "pending_queue", queueCols, "recipientId", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "pending_queue", queueCols, "senderName", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "pending_queue", queueCols, "text", "TEXT NOT NULL DEFAULT ''")
+                addColumnIfMissing(db, "pending_queue", queueCols, "timestamp", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "pending_queue", queueCols, "isViewOnce", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "pending_queue", queueCols, "isDoodle", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "pending_queue", queueCols, "mediaUrl", "TEXT")
+                addColumnIfMissing(db, "pending_queue", queueCols, "isAudio", "INTEGER NOT NULL DEFAULT 0")
+                addColumnIfMissing(db, "pending_queue", queueCols, "audioDuration", "TEXT")
                 addColumnIfMissing(db, "pending_queue", queueCols, "payloadJson", "TEXT NOT NULL DEFAULT ''")
                 addColumnIfMissing(db, "pending_queue", queueCols, "retryCount", "INTEGER NOT NULL DEFAULT 0")
                 addColumnIfMissing(db, "pending_queue", queueCols, "status", "TEXT NOT NULL DEFAULT 'PENDING'")
 
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_messages_conversationId` ON `chat_messages` (`conversationId`)")
                 db.execSQL("CREATE INDEX IF NOT EXISTS `index_chat_messages_timestampMillis` ON `chat_messages` (`timestampMillis`)")
+            }
+        }
+
+        val MIGRATION_1_5 = object : Migration(1, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_5 = object : Migration(2, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        val MIGRATION_3_5 = object : Migration(3, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5.migrate(db)
             }
         }
 
@@ -218,7 +267,13 @@ abstract class AppRoomDatabase : RoomDatabase() {
             }
         }
 
-        val ALL_MIGRATIONS = arrayOf(MIGRATION_4_5, MIGRATION_5_6)
+        val ALL_MIGRATIONS = arrayOf(
+            MIGRATION_1_5,
+            MIGRATION_2_5,
+            MIGRATION_3_5,
+            MIGRATION_4_5,
+            MIGRATION_5_6
+        )
 
         fun getInstance(context: Context): AppRoomDatabase {
             return INSTANCE ?: synchronized(this) {

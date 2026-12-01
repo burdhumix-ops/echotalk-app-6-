@@ -60,22 +60,37 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                 instance ?: FirebaseAuthManager(context.applicationContext).also { instance = it }
             }
         }
+
+        internal fun resetForTesting() {
+            synchronized(this) {
+                instance = null
+            }
+        }
     }
 
     private val supabaseAuth: SupabaseAuthService = SupabaseAuthService.getInstance(context)
 
     private val firebaseAuth: FirebaseAuth? = try {
-        FirebaseAuth.getInstance()
-    } catch (e: Exception) {
-        Log.w(TAG, "FirebaseAuth unavailable or running in local JVM test environment: ${e.message}")
+        val apps = com.google.firebase.FirebaseApp.getApps(context)
+        if (apps.isEmpty()) {
+            com.google.firebase.FirebaseApp.initializeApp(context)
+        }
+        if (com.google.firebase.FirebaseApp.getApps(context).isNotEmpty()) {
+            FirebaseAuth.getInstance()
+        } else {
+            Log.w(TAG, "FirebaseApp unavailable; optional FirebaseAuth disabled.")
+            null
+        }
+    } catch (t: Throwable) {
+        Log.w(TAG, "FirebaseAuth unavailable or running in local JVM test environment: ${t.message}")
         null
     }
 
-    private val credentialManager: CredentialManager = try {
+    private val credentialManager: CredentialManager? = try {
         CredentialManager.create(context)
-    } catch (e: Exception) {
-        Log.w(TAG, "CredentialManager creation fallback: ${e.message}")
-        CredentialManager.create(context)
+    } catch (t: Throwable) {
+        Log.w(TAG, "CredentialManager unavailable on this device: ${t.message}")
+        null
     }
 
     private val _currentUser = MutableStateFlow<FirebaseUser?>(firebaseAuth?.currentUser)
@@ -212,7 +227,13 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                 .addCredentialOption(googleOption)
                 .build()
 
-            val result: GetCredentialResponse = credentialManager.getCredential(
+            val credManager = credentialManager
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Google Sign-In is unavailable on this device. Please sign in with username or email.")
+                        .also { _authError.value = it.message }
+                )
+
+            val result: GetCredentialResponse = credManager.getCredential(
                 request = request,
                 context = activityContext
             )
@@ -824,7 +845,7 @@ class FirebaseAuthManager private constructor(private val context: Context) {
         runCatching {
             if (!isRobolectricEnvironment()) {
                 withTimeoutOrNull(1500L) {
-                    credentialManager.clearCredentialState(ClearCredentialStateRequest())
+                    credentialManager?.clearCredentialState(ClearCredentialStateRequest())
                 }
             }
         }
@@ -991,7 +1012,9 @@ class FirebaseAuthManager private constructor(private val context: Context) {
             val request = GetCredentialRequest.Builder()
                 .addCredentialOption(googleOption)
                 .build()
-            val response = credentialManager.getCredential(request = request, context = activity)
+            val credManager = credentialManager
+                ?: return Result.failure(IllegalStateException("Google verification is unavailable on this device."))
+            val response = credManager.getCredential(request = request, context = activity)
             val credential = response.credential
             if (credential is CustomCredential &&
                 credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
