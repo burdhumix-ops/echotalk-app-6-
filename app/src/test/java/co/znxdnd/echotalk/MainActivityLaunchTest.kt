@@ -18,6 +18,7 @@ import co.znxdnd.echotalk.di.DatabaseModule
 import co.znxdnd.echotalk.worker.BackgroundTaskCoordinator
 import co.znxdnd.echotalk.worker.SyncWorker
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -103,7 +104,12 @@ class MainActivityLaunchTest {
     fun appCheckHelper_whenFirebaseConfigured_persistsDebugTokenWhenProvided() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         FirebaseApp.clearInstancesForTest()
-        val firebaseApp = FirebaseApp.initializeApp(app)
+        val testOptions = FirebaseOptions.Builder()
+            .setApplicationId("1:123456789:android:abcdef123456")
+            .setApiKey("test-api-key-for-unit-tests")
+            .setProjectId("echotalk-unit-tests")
+            .build()
+        val firebaseApp = FirebaseApp.initializeApp(app, testOptions)
         assertNotNull(firebaseApp)
 
         val debugToken = "verified-debug-secret-999"
