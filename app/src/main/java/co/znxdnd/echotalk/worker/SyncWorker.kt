@@ -21,6 +21,7 @@ class SyncWorker(
     companion object {
         const val TAG = "SyncWorker"
         const val WORK_NAME = "echotalk_offline_sync_work"
+        const val IMMEDIATE_WORK_NAME = "echotalk_immediate_sync"
 
         fun schedulePeriodicSync(context: Context) {
             val constraints = Constraints.Builder()
@@ -50,7 +51,11 @@ class SyncWorker(
                 .addTag("immediate_sync")
                 .build()
 
-            WorkManager.getInstance(context).enqueue(oneTimeRequest)
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                IMMEDIATE_WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                oneTimeRequest
+            )
             return oneTimeRequest
         }
     }
@@ -70,9 +75,9 @@ class SyncWorker(
                 return@withContext Result.success()
             }
             val flushedCount = queueManager.flushQueue()
-            val remaining = queueManager.getPendingCount()
-            if (remaining > 0) {
-                Log.w(TAG, "SyncWorker flushed $flushedCount, $remaining still pending — scheduling retry.")
+            val retryableRemaining = queueManager.getRetryableCount()
+            if (retryableRemaining > 0) {
+                Log.w(TAG, "SyncWorker flushed $flushedCount, $retryableRemaining retryable still pending — scheduling retry.")
                 Result.retry()
             } else {
                 Log.d(TAG, "SyncWorker completed successfully: flushed $flushedCount operations.")

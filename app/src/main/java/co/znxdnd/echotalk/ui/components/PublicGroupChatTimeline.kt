@@ -40,6 +40,15 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
+import co.znxdnd.echotalk.R
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.utils.EchoHapticManager
@@ -92,6 +101,7 @@ fun PublicGroupChatMessageItem(
     onJumpToMessage: (String) -> Unit,
     onCopySuccess: () -> Unit = {},
     onRetryFailed: () -> Unit = {},
+    onSaveMoment: ((ChatMessage) -> Unit)? = null,
     messageTextSizeSp: Float = 13.5f,
     modifier: Modifier = Modifier
 ) {
@@ -317,10 +327,137 @@ fun PublicGroupChatMessageItem(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.40f),
                     border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
                     tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .registerPhysicsSurface(
+                            surfaceId = "room_text_bubble_${message.id}",
+                            material = SurfaceMaterial.INTERACTIVE_CARD,
+                            shape = SurfaceShape.RECTANGLE
+                        )
+                        .registerInteractiveElement(
+                            elementId = "room_text_bubble_${message.id}",
+                            isInteractive = true,
+                            isGrabbable = true,
+                            isPullable = true,
+                            isSittable = true,
+                            anchors = listOf(
+                                InteractionAnchor("room_bubble_${message.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                InteractionAnchor("room_bubble_${message.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                                InteractionAnchor("room_bubble_${message.id}_peek", AnchorRole.PEEK_CORNER, 0.88f, 0f)
+                            ),
+                            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                            isSafeForAutonomousPlay = true
+                        )
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        if (message.isAudio) {
+                        if (message.isDoodle && !message.mediaUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = message.mediaUrl,
+                                contentDescription = message.text.ifBlank { "Shared room doodle artwork" },
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 180.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                        if (message.isChallenge && message.challengeData != null) {
+                            val challenge = message.challengeData
+                            var acceptStatus by remember(message.id, challenge.status) { mutableStateOf(challenge.status) }
+                            var acceptBusy by remember { mutableStateOf(false) }
+                            var acceptError by remember { mutableStateOf<String?>(null) }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 3.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFFBBF24)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("♟️", fontSize = 15.sp)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Open Chess Challenge • ${challenge.timeControlLabel}",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Hosted by ${challenge.challenger} • First to accept plays",
+                                            fontSize = 10.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                if (!acceptError.isNullOrBlank()) {
+                                    Text(
+                                        text = acceptError!!,
+                                        fontSize = 10.5.sp,
+                                        color = Color(0xFFEF4444)
+                                    )
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (acceptBusy) return@Button
+                                        if (challenge.challengeId.isBlank()) {
+                                            acceptError = "Online room challenge requires a live backend session."
+                                            return@Button
+                                        }
+                                        acceptBusy = true
+                                        acceptError = null
+                                        coroutineScope.launch {
+                                            val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                                            val res = onlineRepo.acceptOrDeclineChallenge(
+                                                challengeId = challenge.challengeId,
+                                                action = "accept"
+                                            )
+                                            acceptBusy = false
+                                            res.onSuccess { (_, gameDto) ->
+                                                acceptStatus = "accepted"
+                                                onlineRepo.setPendingNavigation(
+                                                    co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                                                        challengeId = challenge.challengeId,
+                                                        gameId = gameDto?.id,
+                                                        opponentName = challenge.challenger
+                                                    )
+                                                )
+                                            }.onFailure { err ->
+                                                acceptError = err.message ?: "Already accepted or expired"
+                                            }
+                                        }
+                                    },
+                                    enabled = !acceptBusy && acceptStatus == "pending" && !isMe,
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isMe -> "Waiting for opponent..."
+                                            acceptBusy -> "Joining..."
+                                            acceptStatus != "pending" -> "Match Started"
+                                            else -> "Accept Open Challenge"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        } else if (message.isAudio) {
                             AudioWaveformBar(
                                 duration = message.audioDuration ?: "0:05",
                                 isSentByMe = false,
@@ -451,6 +588,9 @@ fun PublicGroupChatMessageItem(
             onTranslate = {
                 showActionMenu = false
             },
+            onSaveMoment = onSaveMoment?.let { saveCb ->
+                { saveCb(message) }
+            },
             onDismiss = {
                 showActionMenu = false
             }
@@ -470,11 +610,13 @@ fun PublicGroupChatComposer(
     replyingTo: ChatMessage?,
     onCancelReply: () -> Unit,
     isLocked: Boolean,
+    onOpenDoodle: (() -> Unit)? = null,
     onTapQuoted: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val isAuroraPulse = co.znxdnd.echotalk.ui.theme.ThemeManager.colors.isAuroraPulse
     var swipeDismissOffset by remember(replyingTo?.id) { mutableFloatStateOf(0f) }
     val dismissThreshold = 70f
     val draggableState = rememberDraggableState { delta ->
@@ -490,18 +632,52 @@ fun PublicGroupChatComposer(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-        tonalElevation = 3.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Reply Preview Banner with Swipe-to-Dismiss and Tap-to-Scroll
-            if (replyingTo != null) {
+    val roomPhysicsModifier = Modifier
+        .registerPhysicsSurface(
+            surfaceId = "room_composer_box_surface",
+            material = SurfaceMaterial.WALKABLE_BAR,
+            shape = SurfaceShape.RECTANGLE
+        )
+        .registerInteractiveElement(
+            elementId = "room_composer_box_surface",
+            isInteractive = true,
+            isGrabbable = true,
+            isPullable = true,
+            isSittable = true,
+            anchors = listOf(
+                InteractionAnchor("room_composer_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                InteractionAnchor("room_composer_hang", AnchorRole.HANG_EDGE, 0.15f, 0f),
+                InteractionAnchor("room_composer_pull", AnchorRole.PULL_HANDLE, 0.85f, 0f)
+            ),
+            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+            isSafeForAutonomousPlay = true
+        )
+
+    MinimalAdaptiveChatPill(
+        text = text,
+        onTextChange = onTextChange,
+        onSend = onSend,
+        placeholder = if (isLocked) "Room is locked by administrator" else "Message room...",
+        enabled = !isLocked,
+        canSend = text.isNotBlank() && !isLocked,
+        alwaysShowSendButton = true,
+        leadingActionIcon = Icons.Default.Brush,
+        leadingActionContentDescription = androidx.compose.ui.res.stringResource(R.string.room_doodle_open),
+        onLeadingActionClick = onOpenDoodle,
+        toolsToggleTestTag = if (onOpenDoodle != null) "public_room_doodle_btn" else null,
+        inputTestTag = "public_room_input_field",
+        sendTestTag = "public_room_send_btn",
+        contextBannerContent = if (replyingTo != null) {
+            {
                 val authorColor = remember(replyingTo.sender) { getSenderIdentityColor(replyingTo.sender) }
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    color = if (isAuroraPulse) {
+                        co.znxdnd.echotalk.ui.theme.auroraGlassColor(co.znxdnd.echotalk.ui.theme.AuroraGlassTint.VIOLET)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                    },
+                    border = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.auroraGlassBorder(0.75f, co.znxdnd.echotalk.ui.theme.AuroraGlassTint.VIOLET) else null,
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .offset { IntOffset(swipeDismissOffset.roundToInt(), 0) }
@@ -517,7 +693,7 @@ fun PublicGroupChatComposer(
                                 }
                             }
                         )
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             onTapQuoted?.invoke(replyingTo.id)
                         }
@@ -526,7 +702,7 @@ fun PublicGroupChatComposer(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -552,7 +728,7 @@ fun PublicGroupChatComposer(
                             Text(
                                 text = replyingTo.text,
                                 fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -566,64 +742,18 @@ fun PublicGroupChatComposer(
                                 Icons.Default.Close,
                                 contentDescription = "Cancel Reply",
                                 modifier = Modifier.size(14.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                tint = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), thickness = 0.5.dp)
             }
-
-            // Input Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = onTextChange,
-                    placeholder = {
-                        Text(
-                            text = if (isLocked) "Room is locked by administrator" else "Message public room...",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
-                        )
-                    },
-                    enabled = !isLocked,
-                    shape = RoundedCornerShape(20.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 44.dp, max = 110.dp)
-                        .testTag("public_room_input_field")
-                )
-
-                IconButton(
-                    onClick = onSend,
-                    enabled = text.isNotBlank() && !isLocked,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = if (text.isNotBlank() && !isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (text.isNotBlank() && !isLocked) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier
-                        .size(42.dp)
-                        .testTag("public_room_send_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send",
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
-    }
+        } else null,
+        dockSurfaceModifier = roomPhysicsModifier,
+        applyNavigationBarPadding = false,
+        applyImePadding = false,
+        modifier = modifier
+    )
 }
 
 /**
@@ -631,6 +761,7 @@ fun PublicGroupChatComposer(
  */
 @Composable
 fun PublicRoomDateDivider(dateText: String, modifier: Modifier = Modifier) {
+    val isAuroraPulse = co.znxdnd.echotalk.ui.theme.ThemeManager.colors.isAuroraPulse
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -642,18 +773,25 @@ fun PublicRoomDateDivider(dateText: String, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .weight(1f)
                 .height(0.5.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                .background(
+                    if (isAuroraPulse) Color.White.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
         )
         Surface(
             shape = RoundedCornerShape(10.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+            color = co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor(
+                tint = co.znxdnd.echotalk.ui.theme.AuroraGlassTint.BLUE,
+                fallback = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+            ),
+            border = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.auroraGlassBorder(0.75f, co.znxdnd.echotalk.ui.theme.AuroraGlassTint.BLUE) else null,
             modifier = Modifier.padding(horizontal = 8.dp)
         ) {
             Text(
                 text = dateText,
                 fontSize = 10.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
             )
         }
@@ -661,7 +799,10 @@ fun PublicRoomDateDivider(dateText: String, modifier: Modifier = Modifier) {
             modifier = Modifier
                 .weight(1f)
                 .height(0.5.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                .background(
+                    if (isAuroraPulse) Color.White.copy(alpha = 0.45f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                )
         )
     }
 }
@@ -689,6 +830,8 @@ fun PublicGroupChatTimelineView(
     onMarkRead: (String) -> Unit = {},
     onCopySuccess: () -> Unit = {},
     onRetryFailed: (ChatMessage) -> Unit = {},
+    onOpenDoodle: (() -> Unit)? = null,
+    onSaveMoment: ((ChatMessage) -> Unit)? = null,
     messageTextSizeSp: Float = 13.5f,
     modifier: Modifier = Modifier
 ) {
@@ -828,6 +971,7 @@ fun PublicGroupChatTimelineView(
                         },
                         onCopySuccess = onCopySuccess,
                         onRetryFailed = { onRetryFailed(msg) },
+                        onSaveMoment = onSaveMoment,
                         messageTextSizeSp = messageTextSizeSp
                     )
                 }
@@ -867,6 +1011,7 @@ fun PublicGroupChatTimelineView(
             replyingTo = replyingToMessage,
             onCancelReply = { replyingToMessage = null },
             isLocked = isLocked,
+            onOpenDoodle = onOpenDoodle,
             onTapQuoted = { targetId ->
                 val targetIndex = messages.indexOfFirst { it.id == targetId }
                 if (targetIndex >= 0) {

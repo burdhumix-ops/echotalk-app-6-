@@ -35,6 +35,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import co.znxdnd.echotalk.data.model.User
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
 import kotlin.random.Random
@@ -201,13 +207,16 @@ fun DeletePmConfirmationDialog(
     val view = LocalView.current
     var showGreenVisualFlash by remember { mutableStateOf(false) }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+
     Dialog(onDismissRequest = onCancel) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color(0xF20F172A),
-            border = BorderStroke(1.dp, Color(0xFF334155)),
-            tonalElevation = 12.dp,
-            shadowElevation = 18.dp,
+            color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, MaterialTheme.colorScheme.surface),
+            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+            else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = if (isAuroraPulse) 0.dp else 8.dp,
+            shadowElevation = if (isAuroraPulse) 8.dp else 18.dp,
             modifier = Modifier
                 .fillMaxWidth(0.95f)
                 .testTag("delete_pm_confirmation_dialog")
@@ -243,7 +252,7 @@ fun DeletePmConfirmationDialog(
                     text = "Delete Chat with $partnerName?",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = if (isAuroraPulse) AuroraPulseInkPrimary else MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
 
@@ -252,7 +261,7 @@ fun DeletePmConfirmationDialog(
                 Text(
                     text = "This will delete all private messages into dust. This action is irreversible.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF94A3B8),
+                    color = if (isAuroraPulse) AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     lineHeight = 18.sp
                 )

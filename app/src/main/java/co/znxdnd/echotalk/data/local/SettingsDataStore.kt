@@ -43,7 +43,23 @@ data class EchoSettings(
     val autoDownloadAudio: Boolean = true,
     val allowRoomInvitations: Boolean = true,
     val allowIncomingCalls: Boolean = true,
-    val muteRoomNotifications: Boolean = false
+    val muteRoomNotifications: Boolean = false,
+    // Chess & Arcade preferences
+    val chessBoardMaterial: String = "slate", // "slate", "wood", "marble", "glass"
+    val chessPieceSet: String = "staunton", // "staunton", "neo", "classic", "minimal"
+    val chessAnimationSpeed: String = "normal", // "instant", "fast", "normal"
+    val chessSoundsEnabled: Boolean = false, // quiet by default
+    val chessHapticsEnabled: Boolean = true,
+    val chessHapticsIntensity: Float = 1.0f,
+    val chessPremoveEnabled: Boolean = true,
+    val chessBreakRemindersEnabled: Boolean = false, // off by default
+    val chess960Enabled: Boolean = false,
+    val chessAiLevel: String = "CLUB",
+    val chessAiPersonality: String = "AGGRESSIVE",
+    val chessClockPresetId: String = "blitz_5_0",
+    val chessRatingHistoryCsv: String = "1200",
+    val chessWinStreak: Int = 0,
+    val chessBestWinStreak: Int = 0
 ) {
     fun getTextSizeSp(): Float {
         return when (chatTextSize.lowercase()) {
@@ -51,6 +67,12 @@ data class EchoSettings(
             "large" -> 18f
             else -> 16f
         }
+    }
+
+    fun getChessRatingHistoryList(): List<Int> {
+        return chessRatingHistoryCsv.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .ifEmpty { listOf(1200) }
     }
 }
 
@@ -94,6 +116,22 @@ class SettingsDataStore(private val context: Context) {
         private val KEY_ALLOW_ROOM_INVITES = booleanPreferencesKey("allow_room_invites")
         private val KEY_ALLOW_INCOMING_CALLS = booleanPreferencesKey("allow_incoming_calls")
         private val KEY_MUTE_ROOM_NOTIFICATIONS = booleanPreferencesKey("mute_room_notifications")
+
+        private val KEY_CHESS_BOARD_MATERIAL = stringPreferencesKey("chess_board_material")
+        private val KEY_CHESS_PIECE_SET = stringPreferencesKey("chess_piece_set")
+        private val KEY_CHESS_ANIMATION_SPEED = stringPreferencesKey("chess_animation_speed")
+        private val KEY_CHESS_SOUNDS_ENABLED = booleanPreferencesKey("chess_sounds_enabled")
+        private val KEY_CHESS_HAPTICS_ENABLED = booleanPreferencesKey("chess_haptics_enabled")
+        private val KEY_CHESS_HAPTICS_INTENSITY = floatPreferencesKey("chess_haptics_intensity")
+        private val KEY_CHESS_PREMOVE_ENABLED = booleanPreferencesKey("chess_premove_enabled")
+        private val KEY_CHESS_BREAK_REMINDERS = booleanPreferencesKey("chess_break_reminders")
+        private val KEY_CHESS_960_ENABLED = booleanPreferencesKey("chess_960_enabled")
+        private val KEY_CHESS_AI_LEVEL = stringPreferencesKey("chess_ai_level")
+        private val KEY_CHESS_AI_PERSONALITY = stringPreferencesKey("chess_ai_personality")
+        private val KEY_CHESS_CLOCK_PRESET = stringPreferencesKey("chess_clock_preset")
+        private val KEY_CHESS_RATING_HISTORY = stringPreferencesKey("chess_rating_history")
+        private val KEY_CHESS_WIN_STREAK = intPreferencesKey("chess_win_streak")
+        private val KEY_CHESS_BEST_STREAK = intPreferencesKey("chess_best_win_streak")
 
         @Volatile
         private var instance: SettingsDataStore? = null
@@ -149,7 +187,22 @@ class SettingsDataStore(private val context: Context) {
                 autoDownloadAudio = prefs[KEY_AUTO_DOWNLOAD_AUDIO] ?: true,
                 allowRoomInvitations = prefs[KEY_ALLOW_ROOM_INVITES] ?: true,
                 allowIncomingCalls = prefs[KEY_ALLOW_INCOMING_CALLS] ?: true,
-                muteRoomNotifications = prefs[KEY_MUTE_ROOM_NOTIFICATIONS] ?: false
+                muteRoomNotifications = prefs[KEY_MUTE_ROOM_NOTIFICATIONS] ?: false,
+                chessBoardMaterial = prefs[KEY_CHESS_BOARD_MATERIAL] ?: "slate",
+                chessPieceSet = prefs[KEY_CHESS_PIECE_SET] ?: "staunton",
+                chessAnimationSpeed = prefs[KEY_CHESS_ANIMATION_SPEED] ?: "normal",
+                chessSoundsEnabled = prefs[KEY_CHESS_SOUNDS_ENABLED] ?: false,
+                chessHapticsEnabled = prefs[KEY_CHESS_HAPTICS_ENABLED] ?: true,
+                chessHapticsIntensity = prefs[KEY_CHESS_HAPTICS_INTENSITY] ?: 1.0f,
+                chessPremoveEnabled = prefs[KEY_CHESS_PREMOVE_ENABLED] ?: true,
+                chessBreakRemindersEnabled = prefs[KEY_CHESS_BREAK_REMINDERS] ?: false,
+                chess960Enabled = prefs[KEY_CHESS_960_ENABLED] ?: false,
+                chessAiLevel = prefs[KEY_CHESS_AI_LEVEL] ?: "CLUB",
+                chessAiPersonality = prefs[KEY_CHESS_AI_PERSONALITY] ?: "AGGRESSIVE",
+                chessClockPresetId = prefs[KEY_CHESS_CLOCK_PRESET] ?: "blitz_5_0",
+                chessRatingHistoryCsv = prefs[KEY_CHESS_RATING_HISTORY] ?: "1200",
+                chessWinStreak = prefs[KEY_CHESS_WIN_STREAK] ?: 0,
+                chessBestWinStreak = prefs[KEY_CHESS_BEST_STREAK] ?: 0
             )
         }
 
@@ -250,5 +303,69 @@ class SettingsDataStore(private val context: Context) {
 
     suspend fun updateMuteRoomNotifications(mute: Boolean) {
         context.settingsDataStore.edit { it[KEY_MUTE_ROOM_NOTIFICATIONS] = mute }
+    }
+
+    suspend fun updateChessBoardMaterial(material: String) {
+        context.settingsDataStore.edit { it[KEY_CHESS_BOARD_MATERIAL] = material }
+    }
+
+    suspend fun updateChessPieceSet(pieceSet: String) {
+        context.settingsDataStore.edit { it[KEY_CHESS_PIECE_SET] = pieceSet }
+    }
+
+    suspend fun updateChessAnimationSpeed(speed: String) {
+        context.settingsDataStore.edit { it[KEY_CHESS_ANIMATION_SPEED] = speed }
+    }
+
+    suspend fun updateChessSoundsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CHESS_SOUNDS_ENABLED] = enabled }
+    }
+
+    suspend fun updateChessHapticsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CHESS_HAPTICS_ENABLED] = enabled }
+    }
+
+    suspend fun updateChessHapticsIntensity(intensity: Float) {
+        context.settingsDataStore.edit { it[KEY_CHESS_HAPTICS_INTENSITY] = intensity.coerceIn(0f, 1.5f) }
+    }
+
+    suspend fun updateChessPremoveEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CHESS_PREMOVE_ENABLED] = enabled }
+    }
+
+    suspend fun updateChessBreakRemindersEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CHESS_BREAK_REMINDERS] = enabled }
+    }
+
+    suspend fun updateChess960Enabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CHESS_960_ENABLED] = enabled }
+    }
+
+    suspend fun updateChessAiLevel(level: String) {
+        context.settingsDataStore.edit { it[KEY_CHESS_AI_LEVEL] = level }
+    }
+
+    suspend fun updateChessAiPersonality(personality: String) {
+        context.settingsDataStore.edit { it[KEY_CHESS_AI_PERSONALITY] = personality }
+    }
+
+    suspend fun updateChessClockPreset(presetId: String) {
+        context.settingsDataStore.edit { it[KEY_CHESS_CLOCK_PRESET] = presetId }
+    }
+
+    suspend fun recordChessGameOutcome(newRating: Int, won: Boolean?, currentStreak: Int, bestStreak: Int) {
+        context.settingsDataStore.edit { prefs ->
+            val currentList = (prefs[KEY_CHESS_RATING_HISTORY] ?: "1200")
+                .split(",").mapNotNull { it.trim().toIntOrNull() }.toMutableList()
+            currentList.add(newRating)
+            while (currentList.size > 30) currentList.removeAt(0)
+            prefs[KEY_CHESS_RATING_HISTORY] = currentList.joinToString(",")
+            prefs[KEY_CHESS_WIN_STREAK] = currentStreak
+            prefs[KEY_CHESS_BEST_STREAK] = bestStreak
+        }
+    }
+
+    suspend fun clearAllPreferencesForDeletion() {
+        context.settingsDataStore.edit { it.clear() }
     }
 }

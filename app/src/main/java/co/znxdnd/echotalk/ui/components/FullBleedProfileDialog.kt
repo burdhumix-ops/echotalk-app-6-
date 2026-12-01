@@ -39,9 +39,20 @@ import co.znxdnd.echotalk.calling.CallController
 import co.znxdnd.echotalk.calling.CallType
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 import co.znxdnd.echotalk.utils.getCountryFlag
 import co.znxdnd.echotalk.utils.getGenderIcon
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 data class VirtualGiftItem(
     val id: String,
@@ -90,6 +101,9 @@ fun FullBleedProfileDialog(
 
     // Virtual Gift Bottom Sheet
     var showGiftSheet by remember { mutableStateOf(false) }
+    var showChessChallengeDialog by remember { mutableStateOf(false) }
+    var isSendingChessChallenge by remember { mutableStateOf(false) }
+    val profileScope = rememberCoroutineScope()
 
     // Multi-photo list (at least 1, up to 6)
     val photoList = remember(user) {
@@ -110,14 +124,19 @@ fun FullBleedProfileDialog(
         }
     }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = Color(0xFF0B0F17)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (isAuroraPulse) {
+                AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+            }
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = if (isAuroraPulse) Color.Transparent else Color(0xFF0B0F17)
+            ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 36.dp)
@@ -392,8 +411,10 @@ fun FullBleedProfileDialog(
                             color = when {
                                 isAccepted -> Color(0x3310B981)
                                 isPending -> Color(0x33F59E0B)
+                                isAuroraPulse -> auroraGlassColor(AuroraGlassTint.CYAN)
                                 else -> Color(0x26FFFFFF)
-                            }
+                            },
+                            border = if (!isAccepted && !isPending && isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN) else null
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -409,8 +430,9 @@ fun FullBleedProfileDialog(
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = when {
-                                        isAccepted -> Color(0xFF10B981)
-                                        isPending -> Color(0xFFFBBF24)
+                                        isAccepted -> if (isAuroraPulse) Color(0xFF047857) else Color(0xFF10B981)
+                                        isPending -> if (isAuroraPulse) Color(0xFF92400E) else Color(0xFFFBBF24)
+                                        isAuroraPulse -> AuroraPulseInkPrimary
                                         else -> Color.White
                                     }
                                 )
@@ -458,12 +480,12 @@ fun FullBleedProfileDialog(
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(16.dp))
                             .clickable {
-                                onDismiss()
-                                onLaunchGameChallenge?.invoke("chess", user.name)
+                                showChessChallengeDialog = true
                             },
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0x1F6366F1),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x336366F1))
+                        color = echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, Color(0x1F6366F1)),
+                        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.VIOLET)
+                        else androidx.compose.foundation.BorderStroke(1.dp, Color(0x336366F1))
                     ) {
                         Row(
                             modifier = Modifier.padding(14.dp),
@@ -476,18 +498,18 @@ fun FullBleedProfileDialog(
                                     text = "Challenge to 1v1 Arcade Game",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White
+                                    color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
                                 )
                                 Text(
                                     text = "Send instant Chess invite to ${user.name}",
                                     fontSize = 11.sp,
-                                    color = Color.White.copy(alpha = 0.7f)
+                                    color = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.7f)
                                 )
                             }
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                                 contentDescription = null,
-                                tint = Color(0xFF818CF8),
+                                tint = if (isAuroraPulse) AuroraPulseViolet else Color(0xFF818CF8),
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -512,13 +534,13 @@ fun FullBleedProfileDialog(
                                     text = user.name,
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = Color.White
+                                    color = if (isAuroraPulse) Color.White else Color.White
                                 )
                                 Text(
                                     text = "${user.age}",
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.7f)
+                                    color = Color.White.copy(alpha = 0.85f)
                                 )
                                 if (user.isVerified) {
                                     BlueTickBadge(size = 18.dp)
@@ -534,7 +556,7 @@ fun FullBleedProfileDialog(
                             Text(
                                 text = "${user.handle} • ${user.country} ${getCountryFlag(user.countryCode)}",
                                 fontSize = 12.sp,
-                                color = Color.White.copy(alpha = 0.6f)
+                                color = if (isAuroraPulse) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.6f)
                             )
                         }
 
@@ -546,13 +568,14 @@ fun FullBleedProfileDialog(
                             // Gender Chip
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0x1AFFFFFF)
+                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.PINK, Color(0x1AFFFFFF)),
+                                border = if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.PINK) else null
                             ) {
                                 Text(
                                     text = "${getGenderIcon(user.gender)} ${user.gender}",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -561,13 +584,13 @@ fun FullBleedProfileDialog(
                             if (showRoleChip) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
-                                    color = Color(0x1A6366F1)
+                                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, Color(0x1A6366F1))
                                 ) {
                                     Text(
                                         text = user.role.replaceFirstChar { it.uppercase() },
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF818CF8),
+                                        color = if (isAuroraPulse) AuroraPulseViolet else Color(0xFF818CF8),
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -576,13 +599,13 @@ fun FullBleedProfileDialog(
                             // IP Verified Chip
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0x1A10B981)
+                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, Color(0x1A10B981))
                             ) {
                                 Text(
                                     text = "IP-Verified \uD83D\uDD12",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF10B981),
+                                    color = if (isAuroraPulse) Color(0xFF047857) else Color(0xFF10B981),
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -595,8 +618,9 @@ fun FullBleedProfileDialog(
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { isPlayingAudio = !isPlayingAudio },
                             shape = RoundedCornerShape(16.dp),
-                            color = Color(0x14FFFFFF),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1FFFFFFF))
+                            color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, Color(0x14FFFFFF)),
+                            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE)
+                            else androidx.compose.foundation.BorderStroke(1.dp, Color(0x1FFFFFFF))
                         ) {
                             Column(modifier = Modifier.padding(14.dp)) {
                                 Row(
@@ -612,7 +636,7 @@ fun FullBleedProfileDialog(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(Color(0xFF6366F1)),
+                                                .background(if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF6366F1)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
@@ -628,12 +652,12 @@ fun FullBleedProfileDialog(
                                                 text = user.audioPreviewTitle.ifBlank { "5-Second Ambient Voice / Music Snippet" },
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = Color.White
+                                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
                                             )
                                             Text(
                                                 text = if (isPlayingAudio) "Playing audio snippet... (5s)" else "Tap to listen to ${user.name}'s voice / audio track",
                                                 fontSize = 10.sp,
-                                                color = Color.White.copy(alpha = 0.7f)
+                                                color = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.7f)
                                             )
                                         }
                                     }
@@ -642,7 +666,7 @@ fun FullBleedProfileDialog(
                                         text = "5.0s",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF818CF8)
+                                        color = if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF818CF8)
                                     )
                                 }
 
@@ -653,8 +677,8 @@ fun FullBleedProfileDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .height(3.dp),
-                                        color = Color(0xFF818CF8),
-                                        trackColor = Color(0x33FFFFFF)
+                                        color = if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF818CF8),
+                                        trackColor = if (isAuroraPulse) AuroraPulseInkPrimary.copy(alpha = 0.14f) else Color(0x33FFFFFF)
                                     )
                                 }
                             }
@@ -666,18 +690,19 @@ fun FullBleedProfileDialog(
                                 text = "ABOUT",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White.copy(alpha = 0.5f),
+                                color = if (isAuroraPulse) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.5f),
                                 letterSpacing = 1.sp
                             )
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color(0x0FFFFFFF)
+                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, Color(0x0FFFFFFF)),
+                                border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN) else null
                             ) {
                                 Text(
                                     text = user.bio.ifBlank { "No bio added yet. Discover more on EchoTalk!" },
                                     fontSize = 13.sp,
-                                    color = Color.White.copy(alpha = 0.9f),
+                                    color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White.copy(alpha = 0.9f),
                                     lineHeight = 19.sp,
                                     modifier = Modifier.padding(14.dp)
                                 )
@@ -691,7 +716,7 @@ fun FullBleedProfileDialog(
                                     text = "BANNER HIGHLIGHT",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White.copy(alpha = 0.5f),
+                                    color = if (isAuroraPulse) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.5f),
                                     letterSpacing = 1.sp
                                 )
                                 Box(
@@ -720,17 +745,22 @@ fun FullBleedProfileDialog(
                     confirmButton = {},
                     dismissButton = {
                         TextButton(onClick = { showGiftSheet = false }) {
-                            Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+                            Text("Cancel", color = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.7f))
                         }
                     },
-                    containerColor = Color(0xFF131B2B),
+                    containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, Color(0xFF131B2B)),
                     title = {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(text = "\uD83C\uDF81", fontSize = 22.sp)
-                            Text("Send a Gift to ${user.name}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text(
+                                "Send a Gift to ${user.name}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+                            )
                         }
                     },
                     text = {
@@ -741,7 +771,7 @@ fun FullBleedProfileDialog(
                             Text(
                                 text = "Gifts give instant spark boosts and send celebratory animations in DMs!",
                                 fontSize = 11.sp,
-                                color = Color.White.copy(alpha = 0.7f)
+                                color = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.7f)
                             )
 
                             LazyRow(
@@ -759,8 +789,9 @@ fun FullBleedProfileDialog(
                                                 showGiftSheet = false
                                             },
                                         shape = RoundedCornerShape(14.dp),
-                                        color = Color(0x1AFFFFFF),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x26FFFFFF))
+                                        color = echoAdaptiveSurfaceColor(AuroraGlassTint.PINK, Color(0x1AFFFFFF)),
+                                        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.PINK)
+                                        else androidx.compose.foundation.BorderStroke(1.dp, Color(0x26FFFFFF))
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(12.dp),
@@ -768,8 +799,17 @@ fun FullBleedProfileDialog(
                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Text(text = gift.emoji, fontSize = 28.sp)
-                                            Text(text = gift.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                            Text(text = gift.cost, fontSize = 9.sp, color = Color(0xFFFBBF24))
+                                            Text(
+                                                text = gift.name,
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+                                            )
+                                            Text(
+                                                text = gift.cost,
+                                                fontSize = 9.sp,
+                                                color = if (isAuroraPulse) Color(0xFFB45309) else Color(0xFFFBBF24)
+                                            )
                                         }
                                     }
                                 }
@@ -778,6 +818,66 @@ fun FullBleedProfileDialog(
                     }
                 )
             }
+
+            if (showChessChallengeDialog) {
+                var challengeErr by remember { mutableStateOf<String?>(null) }
+                ChessChallengeComposerDialog(
+                    targetTitle = "Challenge ${user.name}",
+                    subtitle = "Send a timed 1v1 Chess match invite",
+                    isSubmitting = isSendingChessChallenge,
+                    errorText = challengeErr,
+                    onDismiss = { showChessChallengeDialog = false },
+                    onConfirm = { preset, colorPref ->
+                        isSendingChessChallenge = true
+                        challengeErr = null
+                        profileScope.launch {
+                            val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                            val created = onlineRepo.createChallenge(
+                                kind = "friend",
+                                toUserId = user.id,
+                                baseSeconds = preset.baseSeconds,
+                                incSeconds = preset.incrementSeconds,
+                                colorPref = colorPref
+                            )
+                            val ch = created.getOrNull()
+                            val expiresAtMs = ch?.expiresAt?.let { onlineRepo.parseIsoMs(it) }
+                                ?: (System.currentTimeMillis() + 5 * 60_000L)
+                            repository.sendDM(
+                                recipientId = user.id,
+                                text = "♟️ Challenged you to ${preset.label} Chess!",
+                                challengeData = co.znxdnd.echotalk.data.model.GameChallengeData(
+                                    gameId = ch?.gameId ?: "chess",
+                                    gameTitle = "Grandmaster Chess",
+                                    challenger = repository.currentUser.value.name,
+                                    opponent = user.name,
+                                    status = "pending",
+                                    challengeId = ch?.id ?: "",
+                                    challengeCode = ch?.code ?: "",
+                                    timeControlLabel = preset.label,
+                                    preferredColor = colorPref,
+                                    expiresAtMs = expiresAtMs,
+                                    kind = "friend"
+                                )
+                            )
+                            isSendingChessChallenge = false
+                            showChessChallengeDialog = false
+                            ch?.let {
+                                onlineRepo.setPendingNavigation(
+                                    co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                                        challengeId = it.id,
+                                        challengeCode = it.code,
+                                        gameId = it.gameId,
+                                        opponentName = user.name
+                                    )
+                                )
+                            }
+                            onDismiss()
+                            onLaunchGameChallenge?.invoke("chess", user.name)
+                        }
+                    }
+                )
+            }
+        }
         }
     }
 }

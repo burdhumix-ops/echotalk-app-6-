@@ -28,6 +28,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.data.model.User
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 import co.znxdnd.echotalk.utils.getCountryFlag
 
 /**
@@ -54,6 +58,7 @@ fun ForwardMessageDialog(
             }
     }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -64,10 +69,11 @@ fun ForwardMessageDialog(
                 .fillMaxHeight(0.78f)
                 .testTag("forward_message_dialog"),
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 8.dp,
-            shadowElevation = 16.dp,
-            border = BorderStroke(
+            color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, MaterialTheme.colorScheme.surface),
+            tonalElevation = if (isAuroraPulse) 0.dp else 8.dp,
+            shadowElevation = if (isAuroraPulse) 8.dp else 16.dp,
+            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+            else BorderStroke(
                 1.dp,
                 MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
             )
@@ -133,7 +139,7 @@ fun ForwardMessageDialog(
                 // Quoted Message Preview Box (Telegram Style with accent bar on the left)
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -247,8 +253,9 @@ fun ForwardMessageDialog(
                         items(forwardableUsers, key = { it.id }) { user ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                                border = BorderStroke(
+                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                border = if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.CYAN)
+                                else BorderStroke(
                                     0.5.dp,
                                     MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                                 ),

@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -79,6 +80,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.SubcomposeAsyncImage
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import java.io.File
@@ -122,6 +130,7 @@ fun IosChatBubble(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .viewportFadeIn(key = message.id.ifBlank { "${message.sender}_${message.timestamp}" }, slideOffsetDp = 12f)
             .padding(top = topSpacing)
             .pointerInput(message.id) {
                 detectTapGestures(
@@ -165,6 +174,26 @@ fun IosChatBubble(
             )
 
             Surface(
+                modifier = Modifier
+                    .registerPhysicsSurface(
+                        surfaceId = "ios_text_bubble_${message.id}",
+                        material = SurfaceMaterial.INTERACTIVE_CARD,
+                        shape = SurfaceShape.RECTANGLE
+                    )
+                    .registerInteractiveElement(
+                        elementId = "ios_text_bubble_${message.id}",
+                        isInteractive = true,
+                        isGrabbable = true,
+                        isPullable = true,
+                        isSittable = true,
+                        anchors = listOf(
+                            InteractionAnchor("ios_bubble_${message.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                            InteractionAnchor("ios_bubble_${message.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                            InteractionAnchor("ios_bubble_${message.id}_peek", AnchorRole.PEEK_CORNER, 0.88f, 0f)
+                        ),
+                        responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                        isSafeForAutonomousPlay = true
+                    ),
                 shape = bubbleShape,
                 color = if (isMe) Color.Transparent else MaterialTheme.colorScheme.surfaceVariant,
                 tonalElevation = if (isMe) 0.dp else 1.dp,
@@ -416,9 +445,9 @@ private fun rememberMediaModel(mediaUrl: String): Any {
 }
 
 /**
- * iOS-inspired Material 3 composer bar featuring a leading attachment icon button,
- * expandable attachment drawer, pending photo preview strip, live voice recorder strip,
- * reply/edit indicator, and a capsule input field with a circular primary Send button.
+ * iOS-inspired composer dock powered by MinimalAdaptiveChatPill:
+ * compact pill by default, smooth spring expansion on focus/typing, expandable attachment grid,
+ * pending photo preview strip, live voice recorder strip, and reply/edit banners.
  */
 @Composable
 fun IosMessageInputDock(
@@ -447,37 +476,303 @@ fun IosMessageInputDock(
     onCancelVoiceRecording: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAuroraPulse = co.znxdnd.echotalk.ui.theme.ThemeManager.colors.isAuroraPulse
+    val inkPrimary = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary else MaterialTheme.colorScheme.onSurface
+    val inkSecondary = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
     val canSend = messageText.isNotBlank() || pendingAttachmentUri != null
-    val attachRotation by animateFloatAsState(
-        targetValue = if (showAttachmentMenu) 45f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "attachRotation"
-    )
-    val sendBgColor by animateColorAsState(
-        targetValue = if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-        label = "sendBgColor"
+
+    val dockPhysicsModifier = Modifier
+        .registerPhysicsSurface(
+            surfaceId = "ios_input_dock_surface",
+            material = SurfaceMaterial.WALKABLE_BAR,
+            shape = SurfaceShape.RECTANGLE
+        )
+        .registerInteractiveElement(
+            elementId = "ios_input_dock_surface",
+            isInteractive = true,
+            isGrabbable = true,
+            isPullable = true,
+            isSittable = true,
+            anchors = listOf(
+                InteractionAnchor("ios_dock_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                InteractionAnchor("ios_dock_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                InteractionAnchor("ios_dock_pull", AnchorRole.PULL_HANDLE, 0.85f, 0f)
+            ),
+            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+            isSafeForAutonomousPlay = true
+        )
+
+    val pillPhysicsModifier = Modifier
+        .registerPhysicsSurface(
+            surfaceId = "ios_text_box_surface",
+            material = SurfaceMaterial.INTERACTIVE_CARD,
+            shape = SurfaceShape.ROUNDED_BAR
+        )
+        .registerInteractiveElement(
+            elementId = "ios_text_box_surface",
+            isInteractive = true,
+            isGrabbable = true,
+            isPullable = true,
+            isSittable = true,
+            anchors = listOf(
+                InteractionAnchor("ios_box_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                InteractionAnchor("ios_box_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                InteractionAnchor("ios_box_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+            ),
+            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+            isSafeForAutonomousPlay = true
+        )
+
+    val tools = listOf(
+        ChatPillAction(
+            id = "ios_photo",
+            icon = Icons.Default.PhotoLibrary,
+            label = "Photo",
+            tint = Color(0xFF0A84FF),
+            testTag = "chat_attach_photo",
+            onClick = onPickPhoto
+        ),
+        ChatPillAction(
+            id = "ios_studio",
+            icon = Icons.Default.AutoFixHigh,
+            label = "Studio",
+            tint = Color(0xFF5E5CE6),
+            testTag = "chat_attach_studio",
+            onClick = onOpenPhotoStudio
+        ),
+        ChatPillAction(
+            id = "ios_sketch",
+            icon = Icons.Default.Brush,
+            label = "Sketch",
+            tint = Color(0xFFFF375F),
+            testTag = "chat_attach_sketch",
+            onClick = onOpenSketchCanvas
+        ),
+        ChatPillAction(
+            id = "ios_view_once",
+            icon = Icons.Default.LocalFireDepartment,
+            label = "View-Once",
+            tint = if (isViewOnce) Color(0xFFFF9F0A) else Color(0xFF30D158),
+            selected = isViewOnce,
+            testTag = "chat_attach_view_once",
+            onClick = onToggleViewOnce
+        )
     )
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .imePadding(),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        tonalElevation = 3.dp
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+    MinimalAdaptiveChatPill(
+        text = messageText,
+        onTextChange = onMessageChange,
+        onSend = onSendMessage,
+        placeholder = if (pendingAttachmentUri != null) "Add a caption..." else "Message...",
+        canSend = canSend,
+        alwaysShowSendButton = true,
+        leadingActionIcon = Icons.Default.Add,
+        leadingActionContentDescription = "Attach photo, sketch, or media",
+        leadingActionActive = pendingAttachmentUri != null,
+        expandableTools = tools,
+        expandedToolsVisible = showAttachmentMenu,
+        onExpandedToolsChange = { wantOpen ->
+            if (wantOpen != showAttachmentMenu) {
+                onToggleAttachmentMenu()
+            }
+        },
+        inlinePillAction = ChatPillAction(
+            id = "ios_inline_view_once",
+            icon = Icons.Default.LocalFireDepartment,
+            label = "Toggle View-Once",
+            tint = if (isViewOnce) Color(0xFFFF9F0A) else inkSecondary.copy(alpha = 0.55f),
+            selected = isViewOnce,
+            testTag = "chat_view_once_button",
+            onClick = onToggleViewOnce
+        ),
+        persistentTrailingAction = if (!isRecording) {
+            ChatPillAction(
+                id = "ios_voice_btn",
+                icon = Icons.Default.Mic,
+                label = "Record Voice Note",
+                testTag = "chat_voice_button",
+                onClick = onStartVoiceRecording
             )
+        } else null,
+        inputTestTag = "chat_message_input",
+        sendTestTag = "chat_send_button",
+        toolsToggleTestTag = "chat_attachment_button",
+        toolsTrayTestTag = "chat_attachment_drawer",
+        dockSurfaceModifier = dockPhysicsModifier,
+        pillSurfaceModifier = pillPhysicsModifier,
+        applyNavigationBarPadding = true,
+        applyImePadding = true,
+        extraOverlayContent = if (pendingAttachmentUri != null || isRecording) {
+            {
+                // Pending Photo Attachment Preview Card
+                AnimatedVisibility(
+                    visible = pendingAttachmentUri != null,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    if (pendingAttachmentUri != null) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("chat_pending_attachment_preview"),
+                            shape = RoundedCornerShape(16.dp),
+                            color = co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor(
+                                co.znxdnd.echotalk.ui.theme.AuroraGlassTint.DIALOG,
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                            ),
+                            border = if (isAuroraPulse) {
+                                co.znxdnd.echotalk.ui.theme.auroraGlassBorder(0.85f, co.znxdnd.echotalk.ui.theme.AuroraGlassTint.CYAN)
+                            } else {
+                                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = pendingAttachmentUri,
+                                    contentDescription = "Selected photo attachment",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Photo Attachment Ready",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = inkPrimary
+                                    )
+                                    Text(
+                                        text = "Tap Studio to grade or press Send",
+                                        fontSize = 11.sp,
+                                        color = inkSecondary
+                                    )
+                                }
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onEditPendingAttachment() },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.AutoFixHigh,
+                                            contentDescription = "Edit in Studio",
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "Studio",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onClearPendingAttachment,
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Remove Attachment",
+                                        tint = inkSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
-            // Active Edit Banner
-            AnimatedVisibility(
-                visible = editingMessage != null,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
+                // Live Voice Note Recording Strip
+                AnimatedVisibility(
+                    visible = isRecording,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isAuroraPulse) {
+                            co.znxdnd.echotalk.ui.theme.auroraGlassColor(co.znxdnd.echotalk.ui.theme.AuroraGlassTint.PINK)
+                        } else {
+                            Color(0x22EF4444)
+                        },
+                        border = BorderStroke(1.dp, Color(0x55EF4444))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444))
+                            )
+                            val mins = recordSeconds / 60
+                            val secs = recordSeconds % 60
+                            Text(
+                                text = "REC $mins:${secs.toString().padStart(2, '0')}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = inkPrimary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(inkPrimary.copy(alpha = 0.14f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .fillMaxWidth(liveVoiceLevel.coerceIn(0.08f, 1f))
+                                        .clip(RoundedCornerShape(3.dp))
+                                        .background(Color(0xFFEF4444))
+                                )
+                            }
+                            IconButton(
+                                onClick = onCancelVoiceRecording,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "Discard Voice Note",
+                                    tint = Color(0xFFEF4444),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Button(
+                                onClick = onStopAndSendVoiceRecording,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Text("Send", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        } else null,
+        contextBannerContent = if (editingMessage != null || replyingTo != null || isViewOnce) {
+            {
                 if (editingMessage != null) {
                     ComposerContextStrip(
                         icon = Icons.Default.Edit,
@@ -487,14 +782,6 @@ fun IosMessageInputDock(
                         onDismiss = onCancelEdit
                     )
                 }
-            }
-
-            // Active Reply Quote Banner
-            AnimatedVisibility(
-                visible = replyingTo != null,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
                 if (replyingTo != null) {
                     ComposerContextStrip(
                         icon = Icons.AutoMirrored.Filled.Reply,
@@ -504,444 +791,54 @@ fun IosMessageInputDock(
                         onDismiss = onCancelReply
                     )
                 }
-            }
-
-            // View-Once Active Indicator Pill
-            AnimatedVisibility(
-                visible = isViewOnce,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f))
-                        .padding(horizontal = 14.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocalFireDepartment,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = "View-Once active • Disintegrates after opening",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onToggleViewOnce,
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Disable View-Once",
-                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-
-            // Pending Photo Attachment Preview Card
-            AnimatedVisibility(
-                visible = pendingAttachmentUri != null,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                if (pendingAttachmentUri != null) {
+                if (isViewOnce) {
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
-                            .testTag("chat_pending_attachment_preview"),
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant)
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isAuroraPulse) {
+                            co.znxdnd.echotalk.ui.theme.auroraGlassColor(co.znxdnd.echotalk.ui.theme.AuroraGlassTint.PINK)
+                        } else {
+                            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f)
+                        },
+                        border = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.auroraGlassBorder(0.75f, co.znxdnd.echotalk.ui.theme.AuroraGlassTint.PINK) else null
                     ) {
                         Row(
-                            modifier = Modifier.padding(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            SubcomposeAsyncImage(
-                                model = pendingAttachmentUri,
-                                contentDescription = "Selected photo attachment",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Photo Attachment Ready",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Tap Studio to grade or press Send",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Surface(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { onEditPendingAttachment() },
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.AutoFixHigh,
-                                        contentDescription = "Edit in Studio",
-                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Studio",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                            IconButton(
-                                onClick = onClearPendingAttachment,
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove Attachment",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Live Voice Note Recording Strip
-            AnimatedVisibility(
-                visible = isRecording,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0x22EF4444),
-                    border = BorderStroke(1.dp, Color(0x55EF4444))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFEF4444))
-                        )
-                        val mins = recordSeconds / 60
-                        val secs = recordSeconds % 60
-                        Text(
-                            text = "REC $mins:${secs.toString().padStart(2, '0')}",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(liveVoiceLevel.coerceIn(0.08f, 1f))
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color(0xFFEF4444))
-                            )
-                        }
-                        IconButton(
-                            onClick = onCancelVoiceRecording,
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Discard Voice Note",
-                                tint = Color(0xFFEF4444),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Button(
-                            onClick = onStopAndSendVoiceRecording,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Text("Send", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-            }
-
-            // Expandable iOS-style Attachment Grid
-            AnimatedVisibility(
-                visible = showAttachmentMenu,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut()
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("chat_attachment_drawer"),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IosAttachmentActionTile(
-                            icon = Icons.Default.PhotoLibrary,
-                            label = "Photo",
-                            tint = Color(0xFF0A84FF),
-                            testTag = "chat_attach_photo",
-                            onClick = onPickPhoto
-                        )
-                        IosAttachmentActionTile(
-                            icon = Icons.Default.AutoFixHigh,
-                            label = "Studio",
-                            tint = Color(0xFF5E5CE6),
-                            testTag = "chat_attach_studio",
-                            onClick = onOpenPhotoStudio
-                        )
-                        IosAttachmentActionTile(
-                            icon = Icons.Default.Brush,
-                            label = "Sketch",
-                            tint = Color(0xFFFF375F),
-                            testTag = "chat_attach_sketch",
-                            onClick = onOpenSketchCanvas
-                        )
-                        IosAttachmentActionTile(
-                            icon = Icons.Default.LocalFireDepartment,
-                            label = "View-Once",
-                            tint = if (isViewOnce) Color(0xFFFF9F0A) else Color(0xFF30D158),
-                            testTag = "chat_attach_view_once",
-                            onClick = onToggleViewOnce
-                        )
-                    }
-                }
-            }
-
-            // Main iOS-Inspired Composer Row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                // Attachment Icon Button (48.dp touch target)
-                IconButton(
-                    onClick = onToggleAttachmentMenu,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("chat_attachment_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (showAttachmentMenu || pendingAttachmentUri != null) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant
-                                }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AttachFile,
-                            contentDescription = "Attach photo, sketch, or media",
-                            tint = if (showAttachmentMenu || pendingAttachmentUri != null) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier
-                                .size(19.dp)
-                                .rotate(attachRotation)
-                        )
-                    }
-                }
-
-                // iOS Capsule Text Input Field + View-Once toggle inside pill
-                Surface(
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextField(
-                            value = messageText,
-                            onValueChange = onMessageChange,
-                            placeholder = {
-                                Text(
-                                    text = if (pendingAttachmentUri != null) "Add a caption..." else "iMessage...",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                                )
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("chat_message_input"),
-                            maxLines = 4,
-                            colors = TextFieldDefaults.colors(
-                                focusedContainerColor = Color.Transparent,
-                                unfocusedContainerColor = Color.Transparent,
-                                disabledContainerColor = Color.Transparent,
-                                focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
-                            )
-                        )
-
-                        IconButton(
-                            onClick = onToggleViewOnce,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .testTag("chat_view_once_button")
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.LocalFireDepartment,
-                                contentDescription = "Toggle View-Once",
-                                tint = if (isViewOnce) Color(0xFFFF9F0A)
-                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.size(19.dp)
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(14.dp)
                             )
-                        }
-                    }
-                }
-
-                // Voice Note Shortcut (visible when text & attachment are empty)
-                AnimatedVisibility(visible = !canSend && !isRecording) {
-                    IconButton(
-                        onClick = onStartVoiceRecording,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("chat_voice_button")
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = "Record Voice Note",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                            Text(
+                                text = "View-Once active • Disintegrates after opening",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isAuroraPulse) inkPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.weight(1f)
                             )
+                            IconButton(
+                                onClick = onToggleViewOnce,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Disable View-Once",
+                                    tint = if (isAuroraPulse) inkSecondary else MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
                         }
-                    }
-                }
-
-                // iOS Circular Send Button (always present with enabled state for reliable UI semantics)
-                IconButton(
-                    onClick = onSendMessage,
-                    enabled = canSend,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("chat_send_button")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(sendBgColor),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ArrowUpward,
-                            contentDescription = "Send Message",
-                            tint = if (canSend) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.size(19.dp)
-                        )
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun IosAttachmentActionTile(
-    icon: ImageVector,
-    label: String,
-    tint: Color,
-    testTag: String,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .testTag(testTag)
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(tint),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
-        }
-        Spacer(modifier = Modifier.height(5.dp))
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-    }
+        } else null,
+        modifier = modifier
+    )
 }
 
 @Composable
@@ -952,53 +849,62 @@ private fun ComposerContextStrip(
     accentColor: Color,
     onDismiss: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    val isAuroraPulse = co.znxdnd.echotalk.ui.theme.ThemeManager.colors.isAuroraPulse
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor(
+            co.znxdnd.echotalk.ui.theme.AuroraGlassTint.VIOLET,
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        ),
+        border = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.auroraGlassBorder(0.75f, co.znxdnd.echotalk.ui.theme.AuroraGlassTint.VIOLET) else null
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .width(3.dp)
-                .height(26.dp)
-                .background(accentColor, RoundedCornerShape(2.dp))
-        )
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = accentColor,
-            modifier = Modifier.size(15.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = accentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.size(28.dp)
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.Close,
-                contentDescription = "Cancel",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(24.dp)
+                    .background(accentColor, RoundedCornerShape(2.dp))
             )
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    color = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(28.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Cancel",
+                    tint = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
         }
     }
 }

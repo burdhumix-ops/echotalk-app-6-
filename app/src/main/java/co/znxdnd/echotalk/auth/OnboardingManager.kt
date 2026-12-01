@@ -3,10 +3,12 @@ package co.znxdnd.echotalk.auth
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import co.znxdnd.echotalk.BuildConfig
 import co.znxdnd.echotalk.data.remote.SupabaseAuthService
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.data.repository.SessionMode
 import co.znxdnd.echotalk.di.DatabaseModule
 import co.znxdnd.echotalk.utils.ResilienceGuardian
 import com.google.firebase.auth.FirebaseAuth
@@ -60,9 +62,16 @@ sealed class OnboardingState {
     object Loading : OnboardingState()
 }
 
+data class TourState(
+    val isVisible: Boolean = false,
+    val userId: String = "",
+    val stepIndex: Int = 0,
+    val showCelebration: Boolean = false
+)
+
 /**
  * OnboardingManager: Coordinates first-time user detection, persistent onboarding progress,
- * and profile readiness using Supabase Free backend and local fast preferences.
+ * first-time product tour state, and profile readiness using Supabase Free backend and local fast preferences.
  */
 class OnboardingManager private constructor(private val context: Context) {
 
@@ -73,6 +82,10 @@ class OnboardingManager private constructor(private val context: Context) {
         private const val KEY_GUIDE_DONE_PREFIX = "guide_done_"
         private const val KEY_LAST_STEP_PREFIX = "last_step_"
         private const val KEY_RECOVERY_ATTEMPTS = "recovery_attempts_"
+        private const val KEY_TOUR_DONE_PREFIX = "tour_done_"
+        private const val KEY_TOUR_PENDING_PREFIX = "tour_pending_"
+        private const val KEY_TOUR_STEP_PREFIX = "tour_step_"
+        const val TOUR_TOTAL_STEPS = 5
 
         @Volatile
         private var instance: OnboardingManager? = null
@@ -89,6 +102,7 @@ class OnboardingManager private constructor(private val context: Context) {
         SupervisorJob() + Dispatchers.IO + ResilienceGuardian.safeScopeExceptionHandler(TAG)
     )
     private val isCompletingGuard = AtomicBoolean(false)
+    private var evaluateJob: Job? = null
 
     private val _state = MutableStateFlow<OnboardingState>(OnboardingState.CheckingAccount)
     val state: StateFlow<OnboardingState> = _state.asStateFlow()
@@ -96,12 +110,27 @@ class OnboardingManager private constructor(private val context: Context) {
     private val _currentStep = MutableStateFlow(OnboardingStep.WELCOME)
     val currentStep: StateFlow<OnboardingStep> = _currentStep.asStateFlow()
 
+    private val _tourState = MutableStateFlow(TourState())
+    val tourState: StateFlow<TourState> = _tourState.asStateFlow()
+
+    fun resetToAuthenticationRequired() {
+        evaluateJob?.cancel()
+        evaluateJob = null
+        isCompletingGuard.set(false)
+        _currentStep.value = OnboardingStep.WELCOME
+        _tourState.value = TourState()
+        _state.value = OnboardingState.AuthenticationRequired
+    }
+
     /**
      * Inspects current authentication state and evaluates onboarding status deterministically.
      */
     fun evaluateOnboarding(userId: String? = null) {
         val repo = EchoTalkRepository.getInstance()
-        if (repo.isPreSignInPreviewSession.value) {
+        if (BuildConfig.DEBUG &&
+            repo.isPreSignInPreviewSession.value &&
+            repo.sessionMode.value == SessionMode.DEBUG_DEMO_PREVIEW
+        ) {
             _state.value = OnboardingState.Completed(repo.currentUser.value.id)
             return
         }
@@ -117,11 +146,13 @@ class OnboardingManager private constructor(private val context: Context) {
 
         val isRobolectric = "robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)
         if ((!SupabaseConfig.isConfigured || isRobolectric) && syncTargetUid.isNullOrBlank()) {
+            evaluateJob?.cancel()
             _state.value = OnboardingState.AuthenticationRequired
             return
         }
 
-        scope.launch {
+        evaluateJob?.cancel()
+        evaluateJob = scope.launch {
             _state.value = OnboardingState.CheckingAccount
 
             val restoredSupaUser = if (SupabaseConfig.isConfigured) {
@@ -146,6 +177,7 @@ class OnboardingManager private constructor(private val context: Context) {
             val savedStepIndex = prefs.getInt(KEY_LAST_STEP_PREFIX + targetUid, 0)
 
             if (localProfileDone && localGuideDone) {
+                syncTourStateForCompletedUser(targetUid)
                 _state.value = OnboardingState.Completed(targetUid)
                 return@launch
             }
@@ -163,6 +195,7 @@ class OnboardingManager private constructor(private val context: Context) {
                         if (cloudProfileDone && cloudGuideDone) {
                             setLocalProfileCompleted(targetUid, true)
                             setLocalGuideCompleted(targetUid, true)
+                            syncTourStateForCompletedUser(targetUid)
                             _state.value = OnboardingState.Completed(targetUid)
                             return@launch
                         }
@@ -181,6 +214,7 @@ class OnboardingManager private constructor(private val context: Context) {
                         if (cloudProfileDone && cloudGuideDone) {
                             setLocalProfileCompleted(targetUid, true)
                             setLocalGuideCompleted(targetUid, true)
+                            syncTourStateForCompletedUser(targetUid)
                             _state.value = OnboardingState.Completed(targetUid)
                             return@launch
                         }
@@ -255,11 +289,17 @@ class OnboardingManager private constructor(private val context: Context) {
             }
 
             if (completionResult == true) {
+                if (prefs.getBoolean(KEY_TOUR_DONE_PREFIX + userId, false).not()) {
+                    startTourForUser(userId)
+                }
                 _state.value = OnboardingState.Completed(userId)
                 Result.success(Unit)
             } else {
                 Log.w(TAG, "Completion watchdog timeout triggered for $userId. Applying safe fallback.")
                 if (isProfileCompleted(userId)) {
+                    if (prefs.getBoolean(KEY_TOUR_DONE_PREFIX + userId, false).not()) {
+                        startTourForUser(userId)
+                    }
                     _state.value = OnboardingState.Completed(userId)
                     Result.success(Unit)
                 } else {
@@ -267,7 +307,7 @@ class OnboardingManager private constructor(private val context: Context) {
                         message = "Account setup took longer than expected.",
                         userId = userId,
                         lastValidState = OnboardingState.ProfileSetup(userId),
-                        canContinueToApp = true
+                        canContinueToApp = BuildConfig.DEBUG
                     )
                     Result.failure(java.util.concurrent.TimeoutException("Completion timed out"))
                 }
@@ -278,9 +318,13 @@ class OnboardingManager private constructor(private val context: Context) {
     }
 
     /**
-     * Emergency exit from the guide directly into the main application.
+     * Emergency exit from the guide directly into the main application (DEBUG builds only).
      */
     fun emergencyEnterApp(userId: String) {
+        if (!BuildConfig.DEBUG) {
+            Log.w(TAG, "emergencyEnterApp blocked in non-debug build.")
+            return
+        }
         setLocalProfileCompleted(userId, true)
         setLocalGuideCompleted(userId, true)
         _state.value = OnboardingState.Completed(userId)
@@ -288,11 +332,16 @@ class OnboardingManager private constructor(private val context: Context) {
     }
 
     /**
-     * Direct local preview entry triggered by pre-sign-in PIN gateway.
+     * Direct local preview entry available exclusively in DEBUG builds.
      * Bypasses login and onboarding cleanly in memory with zero cloud DB writes.
      */
-    fun enterPreSignInPreview(userId: String = "u-owner-preview") {
-        _state.value = OnboardingState.Completed(userId)
+    fun enterPreSignInPreview(userId: String = "u-debug-preview") {
+        val repo = EchoTalkRepository.getInstance()
+        if (BuildConfig.DEBUG && repo.isPreSignInPreviewSession.value) {
+            _state.value = OnboardingState.Completed(userId)
+        } else {
+            _state.value = OnboardingState.AuthenticationRequired
+        }
     }
 
     /**
@@ -302,14 +351,15 @@ class OnboardingManager private constructor(private val context: Context) {
         val attempts = prefs.getInt(KEY_RECOVERY_ATTEMPTS + userId, 0)
         prefs.edit().putInt(KEY_RECOVERY_ATTEMPTS + userId, attempts + 1).apply()
 
-        if (attempts > 3) {
-            Log.w(TAG, "Multiple stuck-state recoveries detected for $userId. Applying emergency unlock.")
+        if (attempts > 3 && BuildConfig.DEBUG) {
+            Log.w(TAG, "Multiple stuck-state recoveries detected for $userId in DEBUG build. Applying emergency unlock.")
             emergencyEnterApp(userId)
             return
         }
 
         val hasProfile = isProfileCompleted(userId)
         if (hasProfile) {
+            syncTourStateForCompletedUser(userId)
             _state.value = OnboardingState.Completed(userId)
         } else {
             _state.value = OnboardingState.ProfileSetup(userId)
@@ -318,10 +368,96 @@ class OnboardingManager private constructor(private val context: Context) {
 
     fun replayOnboarding(userId: String) {
         setLocalGuideCompleted(userId, false)
-        prefs.edit().putInt(KEY_LAST_STEP_PREFIX + userId, 0).apply()
+        prefs.edit()
+            .putInt(KEY_LAST_STEP_PREFIX + userId, 0)
+            .putBoolean(KEY_TOUR_DONE_PREFIX + userId, false)
+            .putBoolean(KEY_TOUR_PENDING_PREFIX + userId, true)
+            .putInt(KEY_TOUR_STEP_PREFIX + userId, 0)
+            .apply()
+        _tourState.value = TourState()
         _currentStep.value = OnboardingStep.WELCOME
         _state.value = OnboardingState.Guide(OnboardingStep.WELCOME, userId)
     }
+
+    fun syncTourStateForCompletedUser(userId: String) {
+        if (userId.isBlank()) return
+        val pending = prefs.getBoolean(KEY_TOUR_PENDING_PREFIX + userId, false)
+        val done = prefs.getBoolean(KEY_TOUR_DONE_PREFIX + userId, false)
+        if (pending && !done) {
+            val savedStep = prefs.getInt(KEY_TOUR_STEP_PREFIX + userId, 0)
+                .coerceIn(0, TOUR_TOTAL_STEPS - 1)
+            _tourState.value = TourState(
+                isVisible = true,
+                userId = userId,
+                stepIndex = savedStep,
+                showCelebration = false
+            )
+        }
+    }
+
+    fun startTourForUser(userId: String) {
+        if (userId.isBlank()) return
+        prefs.edit()
+            .putBoolean(KEY_TOUR_PENDING_PREFIX + userId, true)
+            .putBoolean(KEY_TOUR_DONE_PREFIX + userId, false)
+            .putInt(KEY_TOUR_STEP_PREFIX + userId, 0)
+            .apply()
+        _tourState.value = TourState(
+            isVisible = true,
+            userId = userId,
+            stepIndex = 0,
+            showCelebration = false
+        )
+    }
+
+    fun advanceTourStep() {
+        val current = _tourState.value
+        if (!current.isVisible || current.showCelebration) return
+        val nextStep = current.stepIndex + 1
+        if (nextStep < TOUR_TOTAL_STEPS) {
+            if (current.userId.isNotBlank()) {
+                prefs.edit().putInt(KEY_TOUR_STEP_PREFIX + current.userId, nextStep).apply()
+            }
+            _tourState.value = current.copy(stepIndex = nextStep)
+        } else {
+            if (current.userId.isNotBlank()) {
+                prefs.edit()
+                    .putBoolean(KEY_TOUR_DONE_PREFIX + current.userId, true)
+                    .putBoolean(KEY_TOUR_PENDING_PREFIX + current.userId, false)
+                    .putInt(KEY_TOUR_STEP_PREFIX + current.userId, 0)
+                    .apply()
+            }
+            _tourState.value = current.copy(showCelebration = true)
+        }
+    }
+
+    fun prevTourStep() {
+        val current = _tourState.value
+        if (!current.isVisible || current.showCelebration) return
+        val prev = (current.stepIndex - 1).coerceAtLeast(0)
+        if (current.userId.isNotBlank()) {
+            prefs.edit().putInt(KEY_TOUR_STEP_PREFIX + current.userId, prev).apply()
+        }
+        _tourState.value = current.copy(stepIndex = prev)
+    }
+
+    fun skipOrDismissTour() {
+        val current = _tourState.value
+        if (current.userId.isNotBlank()) {
+            prefs.edit()
+                .putBoolean(KEY_TOUR_DONE_PREFIX + current.userId, true)
+                .putBoolean(KEY_TOUR_PENDING_PREFIX + current.userId, false)
+                .putInt(KEY_TOUR_STEP_PREFIX + current.userId, 0)
+                .apply()
+        }
+        _tourState.value = TourState()
+    }
+
+    fun isTourDoneForUser(userId: String): Boolean =
+        prefs.getBoolean(KEY_TOUR_DONE_PREFIX + userId, false)
+
+    fun isTourPendingForUser(userId: String): Boolean =
+        prefs.getBoolean(KEY_TOUR_PENDING_PREFIX + userId, false)
 
     fun setLocalProfileCompleted(userId: String, completed: Boolean) {
         prefs.edit().putBoolean(KEY_PROFILE_DONE_PREFIX + userId, completed).apply()
@@ -346,5 +482,11 @@ class OnboardingManager private constructor(private val context: Context) {
 
     fun isLocalOnboardingCompleted(userId: String): Boolean {
         return isProfileCompleted(userId) && isGuideCompleted(userId)
+    }
+
+    fun clearAllForAccountDeletion() {
+        prefs.edit().clear().apply()
+        _tourState.value = TourState()
+        resetToAuthenticationRequired()
     }
 }

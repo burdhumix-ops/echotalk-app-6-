@@ -20,11 +20,17 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -34,7 +40,24 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.ElasticInteractionController
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractionPhysicsProfile
+import co.znxdnd.echotalk.companion.interaction.InteractionPriorityManager
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.User
+import co.znxdnd.echotalk.ui.theme.AuroraPulseCyan
+import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseMagenta
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
 import kotlinx.coroutines.launch
@@ -86,6 +109,15 @@ private fun NavTabItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+    val animatedPillBrush = if (isAuroraPulse && isSelected) {
+        Brush.horizontalGradient(
+            listOf(
+                AuroraPulseCyan.copy(alpha = 0.28f),
+                AuroraPulseViolet.copy(alpha = 0.28f)
+            )
+        )
+    } else null
     val animatedPillColor by animateColorAsState(
         targetValue = if (isSelected) activePillBg else Color.Transparent,
         animationSpec = tween(durationMillis = 200),
@@ -107,7 +139,13 @@ private fun NavTabItem(
     ) {
         Box(
             modifier = Modifier
-                .background(animatedPillColor, RoundedCornerShape(22.dp))
+                .let { baseMod ->
+                    if (animatedPillBrush != null) {
+                        baseMod.background(animatedPillBrush, RoundedCornerShape(22.dp))
+                    } else {
+                        baseMod.background(animatedPillColor, RoundedCornerShape(22.dp))
+                    }
+                }
                 .padding(horizontal = 13.dp, vertical = 3.dp),
             contentAlignment = Alignment.Center
         ) {
@@ -140,10 +178,16 @@ private fun NavTabItem(
                                 modifier = Modifier
                                     .size(25.dp)
                                     .clip(CircleShape)
-                                    .background(if (isSelected) activeColor else Color(0xFF475569))
+                                    .background(
+                                        when {
+                                            isSelected -> activeColor
+                                            isAuroraPulse -> AuroraPulseElectricBlue
+                                            else -> Color(0xFF475569)
+                                        }
+                                    )
                                     .border(
                                         width = if (isSelected) 1.5.dp else 0.5.dp,
-                                        color = if (isSelected) activeColor else Color.White.copy(alpha = 0.45f),
+                                        color = if (isSelected) activeColor else Color.White.copy(alpha = 0.65f),
                                         shape = CircleShape
                                     ),
                                 contentAlignment = Alignment.Center
@@ -211,25 +255,34 @@ fun BottomNavBar(
     onTabSelected: (NavTab) -> Unit,
     dmBadgeCount: Int = 0,
     currentUser: User?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    tourFocusTab: NavTab? = null,
+    onTabBoundsChanged: (NavTab, Rect) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     val scrollState = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
 
     // Smooth translucent frosted glass surface that lets scrolling items show softly underneath
-    val frostSurfaceBrush = if (isDarkTheme) {
-        Brush.verticalGradient(
+    val frostSurfaceBrush = when {
+        isAuroraPulse -> Brush.horizontalGradient(
+            listOf(
+                Color(0xCCE6FBFF),
+                Color(0xC7E5EEFF),
+                Color(0xC9F1E4FF)
+            )
+        )
+        isDarkTheme -> Brush.verticalGradient(
             listOf(
                 MaterialTheme.colorScheme.surface.copy(alpha = 0.68f),
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.54f)
             )
         )
-    } else {
-        Brush.verticalGradient(
+        else -> Brush.verticalGradient(
             listOf(
                 MaterialTheme.colorScheme.surface.copy(alpha = 0.78f),
                 MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.64f)
@@ -237,25 +290,39 @@ fun BottomNavBar(
         )
     }
 
-    val specularBorder = BorderStroke(
-        width = 0.8.dp,
-        brush = Brush.verticalGradient(
-            listOf(
-                if (isDarkTheme) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.85f),
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                if (isDarkTheme) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+    val specularBorder = if (isAuroraPulse) {
+        BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.92f),
+                    AuroraPulseCyan.copy(alpha = 0.55f),
+                    AuroraPulseViolet.copy(alpha = 0.50f),
+                    AuroraPulseMagenta.copy(alpha = 0.40f)
+                )
             )
         )
-    )
-
-    val activePillBg = if (isDarkTheme) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
     } else {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+        BorderStroke(
+            width = 0.8.dp,
+            brush = Brush.verticalGradient(
+                listOf(
+                    if (isDarkTheme) Color.White.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.85f),
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                    if (isDarkTheme) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.18f)
+                )
+            )
+        )
     }
-    val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.90f)
-    val inactiveTextColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.90f)
+
+    val activePillBg = when {
+        isAuroraPulse -> AuroraPulseViolet.copy(alpha = 0.18f)
+        isDarkTheme -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+    }
+    val activeColor = if (isAuroraPulse) AuroraPulseRoyalBlue else MaterialTheme.colorScheme.primary
+    val inactiveIconColor = if (isAuroraPulse) AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.90f)
+    val inactiveTextColor = if (isAuroraPulse) AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.90f)
 
     BoxWithConstraints(
         modifier = modifier
@@ -264,12 +331,26 @@ fun BottomNavBar(
             .padding(horizontal = 14.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
-        val isSliding = scrollState.isScrollInProgress || scrollState.value > 10
+        val elasticController = ElasticInteractionController.instance
+        val priorityManager = InteractionPriorityManager.instance
+        val companionPullProgress by elasticController.barPullProgress.collectAsState()
+        val companionDisplacementPx by elasticController.barDisplacementPx.collectAsState()
+
+        LaunchedEffect(scrollState.isScrollInProgress) {
+            if (scrollState.isScrollInProgress) {
+                priorityManager.notifyUserTouchedElement(ElasticInteractionController.BOTTOM_NAV_BAR_ELEMENT_ID)
+                elasticController.cancelImmediate(ElasticInteractionController.BOTTOM_NAV_BAR_ELEMENT_ID)
+            }
+        }
+
+        var companionScrollDriven by remember { mutableStateOf(false) }
+        val isSliding = !companionScrollDriven && (scrollState.isScrollInProgress || scrollState.value > 10)
         val compactBarWidth = 250.dp
         val expandedBarWidth = minOf(maxWidth, 368.dp)
+        val companionTargetWidth = compactBarWidth + (expandedBarWidth - compactBarWidth) * companionPullProgress.coerceIn(0f, 1f)
 
         val animatedBarWidth by animateDpAsState(
-            targetValue = if (isSliding) expandedBarWidth else compactBarWidth,
+            targetValue = if (isSliding) expandedBarWidth else companionTargetWidth,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioMediumBouncy,
                 stiffness = Spring.StiffnessLow
@@ -280,8 +361,30 @@ fun BottomNavBar(
         val tabWidth = 78.dp
         val barInnerPadding = 8.dp
 
-        LaunchedEffect(activeTab) {
-            val index = NavTab.allTabs.indexOf(activeTab)
+        LaunchedEffect(companionPullProgress) {
+            if (!scrollState.isScrollInProgress &&
+                priorityManager.isAutonomousInteractionAllowed(ElasticInteractionController.BOTTOM_NAV_BAR_ELEMENT_ID)
+            ) {
+                if (companionPullProgress > 0.02f) {
+                    companionScrollDriven = true
+                    val pullPx = with(density) { (tabWidth * 1.35f).toPx() } * companionPullProgress
+                    scrollState.scrollTo(pullPx.toInt().coerceAtLeast(0))
+                } else if (companionScrollDriven) {
+                    companionScrollDriven = false
+                    val backTarget = when {
+                        NavTab.allTabs.indexOf(activeTab) < 3 -> 0
+                        else -> ((NavTab.allTabs.indexOf(activeTab) - 2) * with(density) { tabWidth.toPx() }).toInt()
+                    }
+                    scrollState.animateScrollTo(backTarget.coerceAtLeast(0))
+                }
+            } else {
+                companionScrollDriven = false
+            }
+        }
+
+        val scrollTargetTab = tourFocusTab ?: activeTab
+        LaunchedEffect(scrollTargetTab) {
+            val index = NavTab.allTabs.indexOf(scrollTargetTab)
             if (index >= 0) {
                 coroutineScope.launch {
                     val tabWidthPx = with(density) { tabWidth.toPx() }
@@ -295,6 +398,24 @@ fun BottomNavBar(
             }
         }
 
+        val barAnchors = remember {
+            listOf(
+                InteractionAnchor("nav_pull_right", AnchorRole.PULL_HANDLE, normalizedX = 0.94f, normalizedY = 0.3f),
+                InteractionAnchor("nav_pull_left", AnchorRole.PULL_HANDLE, normalizedX = 0.06f, normalizedY = 0.3f),
+                InteractionAnchor("nav_sit_center", AnchorRole.SIT_SPOT, normalizedX = 0.50f, normalizedY = 0.0f),
+                InteractionAnchor("nav_peek_corner", AnchorRole.PEEK_CORNER, normalizedX = 0.86f, normalizedY = 0.0f)
+            )
+        }
+        val barPhysicsProfile = remember {
+            InteractionPhysicsProfile(
+                springStiffness = 120f,
+                springDamping = 16f,
+                maxPullDisplacementPx = 92f,
+                pullSensitivity = 1.0f,
+                mass = 1.0f
+            )
+        }
+
         Surface(
             shape = RoundedCornerShape(30.dp),
             color = Color.Transparent,
@@ -304,8 +425,40 @@ fun BottomNavBar(
             modifier = Modifier
                 .width(animatedBarWidth)
                 .height(58.dp)
+                .graphicsLayer {
+                    translationX = (companionDisplacementPx * 0.14f).coerceIn(-16f, 16f)
+                }
+                .pointerInput(elasticController, priorityManager) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.changes.any { it.pressed }) {
+                                priorityManager.notifyUserTouchedElement(ElasticInteractionController.BOTTOM_NAV_BAR_ELEMENT_ID)
+                                elasticController.cancelImmediate(ElasticInteractionController.BOTTOM_NAV_BAR_ELEMENT_ID)
+                            }
+                        }
+                    }
+                }
                 .clip(RoundedCornerShape(30.dp))
                 .background(frostSurfaceBrush)
+                .registerPhysicsSurface(
+                    surfaceId = "bottom_nav_bar_surface",
+                    material = SurfaceMaterial.WALKABLE_BAR,
+                    shape = SurfaceShape.ROUNDED_BAR
+                )
+                .registerInteractiveElement(
+                    elementId = ElasticInteractionController.BOTTOM_NAV_BAR_ELEMENT_ID,
+                    isInteractive = true,
+                    isGrabbable = true,
+                    isPullable = true,
+                    isExpandable = true,
+                    isSittable = true,
+                    anchors = barAnchors,
+                    responseType = InteractiveResponseType.EXPAND_BAR,
+                    physicsProfile = barPhysicsProfile,
+                    expansionProgress = if (isSliding) 1f else companionPullProgress,
+                    isSafeForAutonomousPlay = true
+                )
                 .testTag("floating_bottom_nav_bar")
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -342,6 +495,9 @@ fun BottomNavBar(
                             activeColor = activeColor,
                             inactiveIconColor = inactiveIconColor,
                             inactiveTextColor = inactiveTextColor,
+                            modifier = Modifier.onGloballyPositioned { coords ->
+                                onTabBoundsChanged(tab, coords.boundsInRoot())
+                            },
                             onClick = {
                                 if (activeTab != tab) {
                                     EchoHapticManager.getInstance(context).performPixelClick(view)

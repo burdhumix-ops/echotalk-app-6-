@@ -35,38 +35,55 @@ object ErrorRecoveryManager {
         ) {
             return ErrorCategory.SCHEMA_MISSING
         }
-        if (msg.contains("jwt expired") ||
-            msg.contains("pgrst301") ||
-            msg.contains("401 unauthorized") ||
-            msg.contains("token expired")
-        ) {
-            return ErrorCategory.AUTH_EXPIRED
-        }
         if (msg.contains("429") ||
             msg.contains("rate limit") ||
-            msg.contains("over_email_send_rate_limit")
+            msg.contains("over_email_send_rate_limit") ||
+            msg.contains("too many requests")
         ) {
             return ErrorCategory.RATE_LIMITED
         }
+        if (msg.contains("jwt expired") ||
+            msg.contains("pgrst301") ||
+            msg.contains("401 unauthorized") ||
+            msg.contains("token expired") ||
+            msg.contains("invalid jwt") ||
+            msg.contains("session expired")
+        ) {
+            return ErrorCategory.AUTH_EXPIRED
+        }
+        if (throwable is UnknownHostException ||
+            throwable is SocketException ||
+            throwable is IOException ||
+            msg.contains("network") ||
+            msg.contains("timeout") ||
+            msg.contains("timed out") ||
+            msg.contains("unable to resolve host") ||
+            msg.contains("connection reset") ||
+            msg.contains("connection refused") ||
+            msg.contains("failed to connect") ||
+            msg.contains("502") ||
+            msg.contains("503") ||
+            msg.contains("504") ||
+            msg.contains("408")
+        ) {
+            return ErrorCategory.NETWORK
+        }
         if (msg.contains("not authenticated") ||
             msg.contains("sign in required") ||
-            msg.contains("auth") ||
-            msg.contains("token") ||
-            msg.contains("sign-in")
+            msg.contains("invalid login credentials") ||
+            msg.contains("invalid grant") ||
+            msg.contains("authentication failed") ||
+            msg.contains("sign-in") ||
+            msg.contains("unauthorized")
         ) {
             return ErrorCategory.AUTHENTICATION
         }
 
         return when (throwable) {
-            is UnknownHostException, is SocketException, is IOException -> ErrorCategory.NETWORK
             is SecurityException -> ErrorCategory.PERMISSION
             is IllegalArgumentException, is IllegalStateException -> ErrorCategory.VALIDATION
             else -> when {
-                msg.contains("network") ||
-                    msg.contains("timeout") ||
-                    msg.contains("timed out") ||
-                    msg.contains("connection") ||
-                    msg.contains("unable to resolve host") -> ErrorCategory.NETWORK
+                msg.contains("connection") -> ErrorCategory.NETWORK
                 msg.contains("sqlite") || msg.contains("disk") || msg.contains("storage") -> ErrorCategory.STORAGE
                 else -> ErrorCategory.UNKNOWN
             }

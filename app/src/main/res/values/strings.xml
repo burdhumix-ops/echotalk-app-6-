@@ -1,3 +1,22 @@
 <resources>
     <string name="app_name">EchoTalk</string>
+    <string name="app_lock_title">EchoTalk Locked</string>
+    <string name="app_lock_subtitle">Enter your Privacy PIN to unlock conversations</string>
+    <string name="app_lock_subtitle_user">Welcome back, %1$s. Enter your Privacy PIN.</string>
+    <string name="app_lock_wrong_pin">Incorrect PIN. %1$d attempts left.</string>
+    <string name="app_lock_cooldown">Too many attempts. Try again in %1$ds.</string>
+    <string name="app_lock_backspace">Delete digit</string>
+    <string name="action_clear">Clear</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="app_lock_setup_title">Set Privacy PIN</string>
+    <string name="app_lock_manage_title">Manage Privacy PIN</string>
+    <string name="app_lock_dialog_desc">Protect chats, rooms, and settings on this device with a local 4 to 6 digit PIN stored as a salted SHA-256 hash.</string>
+    <string name="app_lock_current_pin">Current PIN</string>
+    <string name="app_lock_new_pin">New PIN (4-6 digits)</string>
+    <string name="app_lock_confirm_pin">Confirm New PIN</string>
+    <string name="app_lock_disable_action">Turn Off App Lock</string>
+    <string name="app_lock_save_action">Save PIN</string>
+    <string name="room_doodle_open">Draw and send a doodle</string>
+    <string name="profile_copy_handle">Copy handle</string>
+    <string name="profile_share_invite">Share Profile &amp; App Invite</string>
 </resources>

@@ -30,6 +30,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import co.znxdnd.echotalk.R
 import co.znxdnd.echotalk.data.model.AdminVaultEntry
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 
 @Composable
@@ -46,6 +51,8 @@ fun SecretVaultDialog(
     var inspectedEntry by remember { mutableStateOf<AdminVaultEntry?>(null) }
     var confirmWipe by remember { mutableStateOf(false) }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -55,9 +62,10 @@ fun SecretVaultDialog(
                 .fillMaxSize()
                 .padding(16.dp),
             shape = RoundedCornerShape(28.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFB7185).copy(alpha = 0.4f)),
-            tonalElevation = 8.dp
+            color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, MaterialTheme.colorScheme.surface),
+            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+            else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFB7185).copy(alpha = 0.4f)),
+            tonalElevation = if (isAuroraPulse) 0.dp else 8.dp
         ) {
             Column(
                 modifier = Modifier
@@ -131,7 +139,7 @@ fun SecretVaultDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .background(echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant))
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -213,8 +221,8 @@ fun SecretVaultDialog(
                                     .clip(RoundedCornerShape(20.dp))
                                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
                                     .clickable { inspectedEntry = entry },
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                tonalElevation = 2.dp
+                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant),
+                                tonalElevation = if (isAuroraPulse) 0.dp else 2.dp
                             ) {
                                 Row(
                                     modifier = Modifier.padding(12.dp),
@@ -226,7 +234,10 @@ fun SecretVaultDialog(
                                         modifier = Modifier
                                             .size(54.dp)
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(Color(0xFF0F172A)),
+                                            .background(
+                                                if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.PINK)
+                                                else Color(0xFF0F172A)
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Image(

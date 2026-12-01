@@ -6,6 +6,7 @@ import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -15,11 +16,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,21 +27,39 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import co.znxdnd.echotalk.ai.*
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.GeminiModel
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
+import co.znxdnd.echotalk.ui.components.MinimalAdaptiveChatPill
 import co.znxdnd.echotalk.ui.components.NavTab
+import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 
 /**
- * Modern iOS-Style ChatScreen Composable with message list and sleek iOS input dock,
+ * Modern iOS-Style ChatScreen Composable with message list and sleek MinimalAdaptiveChatPill dock,
  * integrating with the existing Gemini EchoBot ViewModel.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,6 +79,11 @@ fun IosChatScreen(
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedModel by viewModel.selectedModel.collectAsStateWithLifecycle()
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+
+    val headerTextPrimary = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+    val headerTextSecondary = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.7f)
+    val accentBlue = if (isAuroraPulse) AuroraPulseElectricBlue else Color(0xFF0A84FF)
 
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -79,13 +102,34 @@ fun IosChatScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF000000)) // iOS Pure Dark canvas
+            .echoScreenBackground(fallback = Color(0xFF000000))
     ) {
-        // Slim borderless iOS Top Navigation Bar
+        // Slim borderless Top Navigation Bar
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xE6121214))
+                .registerPhysicsSurface(
+                    surfaceId = "ai_header_bar_surface",
+                    material = SurfaceMaterial.WALKABLE_BAR,
+                    shape = SurfaceShape.RECTANGLE
+                )
+                .registerInteractiveElement(
+                    elementId = "ai_header_bar_surface",
+                    isInteractive = true,
+                    isGrabbable = true,
+                    isSittable = true,
+                    anchors = listOf(
+                        InteractionAnchor("ai_header_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                        InteractionAnchor("ai_header_hang", AnchorRole.HANG_EDGE, 0.2f, 1f),
+                        InteractionAnchor("ai_header_peek", AnchorRole.PEEK_CORNER, 0.88f, 1f)
+                    ),
+                    responseType = InteractiveResponseType.PEEK_EDGE,
+                    isSafeForAutonomousPlay = true
+                )
+                .background(
+                    if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN)
+                    else Color(0xE6121214)
+                )
         ) {
             Column(
                 modifier = Modifier
@@ -109,10 +153,8 @@ fun IosChatScreen(
                                     .clip(CircleShape)
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(
-                                                Color(0xFF007AFF),
-                                                Color(0xFF5856D6)
-                                            )
+                                            if (isAuroraPulse) listOf(AuroraPulseRoyalBlue, AuroraPulseViolet)
+                                            else listOf(Color(0xFF007AFF), Color(0xFF5856D6))
                                         )
                                     ),
                                 contentAlignment = Alignment.Center
@@ -136,19 +178,19 @@ fun IosChatScreen(
                                 text = "EchoBot",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = headerTextPrimary
                             )
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0x2634C759))
+                                    .background(Color(0x2600A37E))
                                     .padding(horizontal = 5.dp, vertical = 1.dp)
                             ) {
                                 Text(
                                     text = "AI Wingman",
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF34C759)
+                                    color = if (isAuroraPulse) Color(0xFF007A60) else Color(0xFF34C759)
                                 )
                             }
                         }
@@ -159,18 +201,21 @@ fun IosChatScreen(
                             Icon(
                                 Icons.Default.DeleteOutline,
                                 contentDescription = "Clear Chat",
-                                tint = Color.White.copy(alpha = 0.7f)
+                                tint = headerTextSecondary
                             )
                         }
                     }
                 }
 
-                // iOS-Style Segmented Model Switcher
+                // Segmented Model Switcher
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1C1C1E))
+                        .background(
+                            if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE)
+                            else Color(0xFF1C1C1E)
+                        )
                         .padding(2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -181,7 +226,13 @@ fun IosChatScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSelected) Color(0xFF2C2C2E) else Color.Transparent)
+                                .background(
+                                    when {
+                                        isSelected && isAuroraPulse -> Color.White.copy(alpha = 0.85f)
+                                        isSelected -> Color(0xFF2C2C2E)
+                                        else -> Color.Transparent
+                                    }
+                                )
                                 .clickable { viewModel.setModel(gm) }
                                 .padding(vertical = 5.dp),
                             contentAlignment = Alignment.Center
@@ -194,7 +245,7 @@ fun IosChatScreen(
                                 },
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) Color(0xFF0A84FF) else Color.White.copy(alpha = 0.6f)
+                                color = if (isSelected) accentBlue else headerTextSecondary
                             )
                         }
                     }
@@ -202,10 +253,10 @@ fun IosChatScreen(
             }
         }
 
-        // Quick Task Prompt Carousel (iOS style pills)
+        // Quick Task Prompt Carousel
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color(0xFF0B0B0D)
+            color = if (isAuroraPulse) Color.Transparent else Color(0xFF0B0B0D)
         ) {
             LazyRow(
                 modifier = Modifier
@@ -221,8 +272,8 @@ fun IosChatScreen(
                                 viewModel.runQuickTask(task)
                             },
                         shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFF1C1C1E),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1AFFFFFF))
+                        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else Color(0xFF1C1C1E),
+                        border = if (isAuroraPulse) auroraGlassBorder(0.85f, AuroraGlassTint.CYAN) else BorderStroke(1.dp, Color(0x1AFFFFFF))
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -234,7 +285,7 @@ fun IosChatScreen(
                                 text = task.title,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White
+                                color = headerTextPrimary
                             )
                         }
                     }
@@ -242,7 +293,7 @@ fun IosChatScreen(
             }
         }
 
-        // Scrollable iOS Messages List
+        // Scrollable Messages List
         Box(modifier = Modifier.weight(1f)) {
             if (messages.isEmpty()) {
                 // Starter Welcome View
@@ -259,10 +310,8 @@ fun IosChatScreen(
                             .clip(CircleShape)
                             .background(
                                 Brush.linearGradient(
-                                    listOf(
-                                        Color(0xFF007AFF),
-                                        Color(0xFF5856D6)
-                                    )
+                                    if (isAuroraPulse) listOf(AuroraPulseRoyalBlue, AuroraPulseViolet)
+                                    else listOf(Color(0xFF007AFF), Color(0xFF5856D6))
                                 )
                             ),
                         contentAlignment = Alignment.Center
@@ -276,7 +325,7 @@ fun IosChatScreen(
                         text = "Talk to EchoBot",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = if (isAuroraPulse) Color.White else headerTextPrimary
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -284,7 +333,7 @@ fun IosChatScreen(
                     Text(
                         text = "Your genuine best friend & texting wingman. Need help texting a friend, checking your tone, or finding active voice rooms? I've got you.",
                         fontSize = 13.sp,
-                        color = Color.White.copy(alpha = 0.7f),
+                        color = if (isAuroraPulse) Color.White.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.7f),
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         lineHeight = 18.sp
                     )
@@ -296,15 +345,20 @@ fun IosChatScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        EchoQuickTask.entries.take(3).forEach { task ->
+                        EchoQuickTask.entries.take(3).forEachIndexed { index, task ->
+                            val tint = when (index % 3) {
+                                0 -> AuroraGlassTint.CYAN
+                                1 -> AuroraGlassTint.BLUE
+                                else -> AuroraGlassTint.VIOLET
+                            }
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
                                     .clickable { viewModel.runQuickTask(task) },
                                 shape = RoundedCornerShape(14.dp),
-                                color = Color(0xFF1C1C1E),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF))
+                                color = echoAdaptiveSurfaceColor(tint, Color(0xFF1C1C1E)),
+                                border = if (isAuroraPulse) auroraGlassBorder(0.9f, tint) else BorderStroke(1.dp, Color(0x14FFFFFF))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -313,10 +367,10 @@ fun IosChatScreen(
                                 ) {
                                     Text(text = task.icon, fontSize = 20.sp)
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(text = task.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                        Text(text = task.description, fontSize = 11.sp, color = Color.White.copy(alpha = 0.6f))
+                                        Text(text = task.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = headerTextPrimary)
+                                        Text(text = task.description, fontSize = 11.sp, color = headerTextSecondary)
                                     }
-                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color(0xFF007AFF), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = accentBlue, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -333,33 +387,72 @@ fun IosChatScreen(
                     items(messages, key = { it.id }) { msg ->
                         val isUser = msg.role == "user"
                         Column(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .animateItem()
+                                .viewportFadeIn(key = msg.id, slideOffsetDp = 12f),
                             horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
                         ) {
                             // Timestamp / Sender label
                             Text(
                                 text = if (isUser) "Delivered • ${msg.timestamp}" else "EchoBot • ${msg.timestamp}",
                                 fontSize = 10.sp,
-                                color = Color.White.copy(alpha = 0.5f),
+                                color = if (isAuroraPulse) Color.White.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.5f),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
 
-                            // iOS Message Bubble
+                            val bubbleShape = RoundedCornerShape(
+                                topStart = 18.dp,
+                                topEnd = 18.dp,
+                                bottomStart = if (isUser) 18.dp else 4.dp,
+                                bottomEnd = if (isUser) 4.dp else 18.dp
+                            )
+
+                            // Message Bubble
                             Surface(
-                                shape = RoundedCornerShape(
-                                    topStart = 18.dp,
-                                    topEnd = 18.dp,
-                                    bottomStart = if (isUser) 18.dp else 4.dp,
-                                    bottomEnd = if (isUser) 4.dp else 18.dp
-                                ),
-                                color = if (isUser) Color(0xFF007AFF) else Color(0xFF26252A),
-                                modifier = Modifier.widthIn(max = 310.dp)
+                                shape = bubbleShape,
+                                color = when {
+                                    isUser && isAuroraPulse -> Color.Transparent
+                                    isUser -> Color(0xFF007AFF)
+                                    isAuroraPulse -> auroraGlassColor(AuroraGlassTint.DIALOG)
+                                    else -> Color(0xFF26252A)
+                                },
+                                border = if (!isUser && isAuroraPulse) auroraGlassBorder(0.85f, AuroraGlassTint.CYAN) else null,
+                                modifier = Modifier
+                                    .widthIn(max = 310.dp)
+                                    .then(
+                                        if (isUser && isAuroraPulse) {
+                                            Modifier.background(
+                                                brush = Brush.linearGradient(listOf(AuroraPulseRoyalBlue, AuroraPulseViolet)),
+                                                shape = bubbleShape
+                                            )
+                                        } else Modifier
+                                    )
+                                    .registerPhysicsSurface(
+                                        surfaceId = "ai_text_bubble_${msg.id}",
+                                        material = SurfaceMaterial.INTERACTIVE_CARD,
+                                        shape = SurfaceShape.RECTANGLE
+                                    )
+                                    .registerInteractiveElement(
+                                        elementId = "ai_text_bubble_${msg.id}",
+                                        isInteractive = true,
+                                        isGrabbable = true,
+                                        isPullable = true,
+                                        isSittable = true,
+                                        anchors = listOf(
+                                            InteractionAnchor("ai_bubble_${msg.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                            InteractionAnchor("ai_bubble_${msg.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                                            InteractionAnchor("ai_bubble_${msg.id}_peek", AnchorRole.PEEK_CORNER, 0.88f, 0f)
+                                        ),
+                                        responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                                        isSafeForAutonomousPlay = true
+                                    )
                             ) {
                                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                     Text(
                                         text = msg.text,
                                         fontSize = 14.sp,
-                                        color = Color.White,
+                                        color = if (isUser || !isAuroraPulse) Color.White else AuroraPulseInkPrimary,
                                         lineHeight = 20.sp
                                     )
 
@@ -369,14 +462,14 @@ fun IosChatScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(2.dp),
-                                            color = Color(0xFF0A84FF),
-                                            trackColor = Color(0x33FFFFFF)
+                                            color = accentBlue,
+                                            trackColor = if (isAuroraPulse && !isUser) AuroraPulseInkPrimary.copy(alpha = 0.15f) else Color(0x33FFFFFF)
                                         )
                                     }
                                 }
                             }
 
-                            // Interactive iOS Action Cards attached to bot response
+                            // Interactive Action Cards attached to bot response
                             if (!isUser && msg.actions.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Column(
@@ -412,16 +505,16 @@ fun IosChatScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0x33FF453A))
+                    .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.PINK) else Color(0x33FF453A))
                     .padding(horizontal = 14.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFFF453A), modifier = Modifier.size(13.dp))
+                Icon(Icons.Default.Warning, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(13.dp))
                 Text(
                     text = (uiState as EchoBotUiState.Error).message,
                     fontSize = 11.sp,
-                    color = Color(0xFFFF453A),
+                    color = if (isAuroraPulse) Color(0xFF991B1B) else Color(0xFFFF453A),
                     maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -429,94 +522,75 @@ fun IosChatScreen(
             }
         }
 
-        // Modern iOS Input Field with Send Button Dock positioned above floating BottomNavBar
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF161618))
-        ) {
-            HorizontalDivider(color = Color(0x1AFFFFFF), thickness = 0.5.dp)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, top = 6.dp, bottom = floatingBottomClearance + 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Plus / Action Button
-                Surface(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            co.znxdnd.echotalk.utils.EchoHapticManager.getInstance(context).performMessageSent(view)
-                            viewModel.sendMessage("Hey EchoBot, give me a quick text wingman tip!")
-                        },
-                    shape = CircleShape,
-                    color = Color(0xFF2C2C2E)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Add, contentDescription = "Options", tint = Color.White, modifier = Modifier.size(18.dp))
-                    }
-                }
+        // Minimal Adaptive Chat Pill Dock positioned cleanly above floating BottomNavBar
+        val aiDockModifier = Modifier
+            .registerPhysicsSurface(
+                surfaceId = "ai_input_dock_surface",
+                material = SurfaceMaterial.WALKABLE_BAR,
+                shape = SurfaceShape.RECTANGLE
+            )
+            .registerInteractiveElement(
+                elementId = "ai_input_dock_surface",
+                isInteractive = true,
+                isGrabbable = true,
+                isPullable = true,
+                isSittable = true,
+                anchors = listOf(
+                    InteractionAnchor("ai_dock_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                    InteractionAnchor("ai_dock_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                    InteractionAnchor("ai_dock_pull", AnchorRole.PULL_HANDLE, 0.85f, 0f)
+                ),
+                responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                isSafeForAutonomousPlay = true
+            )
 
-                // iOS Pill Input Field
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 38.dp, max = 100.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(Color(0xFF242426))
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    if (inputText.isEmpty()) {
-                        Text(
-                            text = "iMessage (EchoBot)",
-                            fontSize = 13.sp,
-                            color = Color.White.copy(alpha = 0.4f)
-                        )
-                    }
+        val aiPillPhysicsModifier = Modifier
+            .registerPhysicsSurface(
+                surfaceId = "ai_text_box_surface",
+                material = SurfaceMaterial.INTERACTIVE_CARD,
+                shape = SurfaceShape.ROUNDED_BAR
+            )
+            .registerInteractiveElement(
+                elementId = "ai_text_box_surface",
+                isInteractive = true,
+                isGrabbable = true,
+                isPullable = true,
+                isSittable = true,
+                anchors = listOf(
+                    InteractionAnchor("ai_box_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                    InteractionAnchor("ai_box_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                    InteractionAnchor("ai_box_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                ),
+                responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                isSafeForAutonomousPlay = true
+            )
 
-                    BasicTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        textStyle = TextStyle(
-                            color = Color.White,
-                            fontSize = 13.sp
-                        ),
-                        cursorBrush = SolidColor(Color(0xFF007AFF)),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        val canSend = inputText.isNotBlank() && !isGenerating
+        MinimalAdaptiveChatPill(
+            text = inputText,
+            onTextChange = { inputText = it },
+            onSend = {
+                if (canSend) {
+                    viewModel.sendMessage(inputText)
+                    inputText = ""
                 }
-
-                // Modern iOS Circular Send Button (Transitions from Gray to Vibrant Blue)
-                val canSend = inputText.isNotBlank() && !isGenerating
-                Surface(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = canSend) {
-                            if (canSend) {
-                                co.znxdnd.echotalk.utils.EchoHapticManager.getInstance(context).performMessageSent(view)
-                                viewModel.sendMessage(inputText)
-                                inputText = ""
-                            }
-                        },
-                    shape = CircleShape,
-                    color = if (canSend) Color(0xFF007AFF) else Color(0xFF2C2C2E)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Send",
-                            tint = if (canSend) Color.White else Color.White.copy(alpha = 0.3f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
+            },
+            placeholder = "Message EchoBot...",
+            enabled = !isGenerating,
+            canSend = canSend,
+            alwaysShowSendButton = true,
+            leadingActionIcon = Icons.Rounded.Add,
+            leadingActionContentDescription = "Quick wingman tip",
+            onLeadingActionClick = {
+                co.znxdnd.echotalk.utils.EchoHapticManager.getInstance(context).performMessageSent(view)
+                viewModel.sendMessage("Hey EchoBot, give me a quick text wingman tip!")
+            },
+            dockSurfaceModifier = aiDockModifier,
+            pillSurfaceModifier = aiPillPhysicsModifier,
+            applyNavigationBarPadding = false,
+            applyImePadding = false,
+            bottomExtraPadding = floatingBottomClearance
+        )
     }
 }
 
@@ -556,6 +630,11 @@ private fun IosActionCard(
     onLaunchGame: (gameId: String) -> Unit,
     onCopyText: (String) -> Unit
 ) {
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+    val titleColor = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+    val subtitleColor = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.7f)
+    val accent = if (isAuroraPulse) AuroraPulseElectricBlue else Color(0xFF007AFF)
+
     when (action) {
         is EchoAction.CopyText -> {
             Surface(
@@ -564,20 +643,20 @@ private fun IosActionCard(
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onCopyText(action.text) },
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x33007AFF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x4D007AFF))
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE) else Color(0x33007AFF),
+                border = if (isAuroraPulse) auroraGlassBorder(0.9f, AuroraGlassTint.BLUE) else BorderStroke(1.dp, Color(0x4D007AFF))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = Color(0xFF007AFF), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = accent, modifier = Modifier.size(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Copy Suggested Message", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text("\"${action.preview}\"", fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f), maxLines = 1)
+                        Text("Copy Suggested Message", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = titleColor)
+                        Text("\"${action.preview}\"", fontSize = 10.sp, color = subtitleColor, maxLines = 1)
                     }
-                    Text("1-Tap Copy", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007AFF))
+                    Text("1-Tap Copy", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
                 }
             }
         }
@@ -589,20 +668,20 @@ private fun IosActionCard(
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onStartDMWithDraft(action.userId, action.draftText) },
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x3334C759),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x4D34C759))
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color(0x3334C759),
+                border = if (isAuroraPulse) auroraGlassBorder(0.9f, AuroraGlassTint.CYAN) else BorderStroke(1.dp, Color(0x4D34C759))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF34C759), modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF009E7A), modifier = Modifier.size(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Send Message to ${action.userName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(if (action.draftText.length > 35) action.draftText.take(32) + "..." else action.draftText, fontSize = 10.sp, color = Color.White.copy(alpha = 0.7f))
+                        Text("Send Message to ${action.userName}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = titleColor)
+                        Text(if (action.draftText.length > 35) action.draftText.take(32) + "..." else action.draftText, fontSize = 10.sp, color = subtitleColor)
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color(0xFF34C759), modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color(0xFF009E7A), modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -614,20 +693,20 @@ private fun IosActionCard(
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onNavigateToTab(action.tab) },
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x26FFFFFF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1AFFFFFF))
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else Color(0x26FFFFFF),
+                border = if (isAuroraPulse) auroraGlassBorder(0.9f, AuroraGlassTint.VIOLET) else BorderStroke(1.dp, Color(0x1AFFFFFF))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(action.tab.icon, contentDescription = action.title, tint = Color(0xFF007AFF), modifier = Modifier.size(16.dp))
+                    Icon(action.tab.icon, contentDescription = action.title, tint = accent, modifier = Modifier.size(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(action.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(action.subtitle, fontSize = 10.sp, color = Color.White.copy(alpha = 0.6f))
+                        Text(action.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = titleColor)
+                        Text(action.subtitle, fontSize = 10.sp, color = subtitleColor)
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color(0xFF007AFF), modifier = Modifier.size(14.dp))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -639,17 +718,17 @@ private fun IosActionCard(
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onOpenSoundscapes() },
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x26FFFFFF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1AFFFFFF))
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color(0x26FFFFFF),
+                border = if (isAuroraPulse) auroraGlassBorder(0.9f, AuroraGlassTint.CYAN) else BorderStroke(1.dp, Color(0x1AFFFFFF))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Headphones, contentDescription = "Soundscape", tint = Color(0xFF007AFF), modifier = Modifier.size(16.dp))
-                    Text(action.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
-                    Text("Play", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007AFF))
+                    Icon(Icons.Default.Headphones, contentDescription = "Soundscape", tint = accent, modifier = Modifier.size(16.dp))
+                    Text(action.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = titleColor, modifier = Modifier.weight(1f))
+                    Text("Play", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
                 }
             }
         }
@@ -661,17 +740,17 @@ private fun IosActionCard(
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onOpenVault() },
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x26FFFFFF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1AFFFFFF))
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.PINK) else Color(0x26FFFFFF),
+                border = if (isAuroraPulse) auroraGlassBorder(0.9f, AuroraGlassTint.PINK) else BorderStroke(1.dp, Color(0x1AFFFFFF))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.Lock, contentDescription = "Vault", tint = Color(0xFF007AFF), modifier = Modifier.size(16.dp))
-                    Text(action.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
-                    Text("Open", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF007AFF))
+                    Icon(Icons.Default.Lock, contentDescription = "Vault", tint = accent, modifier = Modifier.size(16.dp))
+                    Text(action.title, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = titleColor, modifier = Modifier.weight(1f))
+                    Text("Open", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent)
                 }
             }
         }
@@ -683,17 +762,17 @@ private fun IosActionCard(
                     .clip(RoundedCornerShape(12.dp))
                     .clickable { onLaunchGame(action.gameId) },
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0x26FFFFFF),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x1AFFFFFF))
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else Color(0x26FFFFFF),
+                border = if (isAuroraPulse) auroraGlassBorder(0.9f, AuroraGlassTint.VIOLET) else BorderStroke(1.dp, Color(0x1AFFFFFF))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Default.SportsEsports, contentDescription = "Arcade", tint = Color(0xFF007AFF), modifier = Modifier.size(16.dp))
-                    Text("Play ${action.gameName} in Arcade", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color(0xFF007AFF), modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.SportsEsports, contentDescription = "Arcade", tint = accent, modifier = Modifier.size(16.dp))
+                    Text("Play ${action.gameName} in Arcade", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = titleColor, modifier = Modifier.weight(1f))
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
                 }
             }
         }

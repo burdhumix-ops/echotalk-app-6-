@@ -35,6 +35,9 @@ import co.znxdnd.echotalk.data.stickers.TelegramGifItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerManager
 import co.znxdnd.echotalk.data.stickers.TelegramStickerPack
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import kotlinx.coroutines.launch
 
@@ -77,7 +80,7 @@ fun TelegramStickerDrawer(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, MaterialTheme.colorScheme.surface),
         dragHandle = {
             Surface(
                 modifier = Modifier
@@ -113,7 +116,8 @@ fun TelegramStickerDrawer(
                         val isSelected = selectedTab == tab
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary
+                            else echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable {

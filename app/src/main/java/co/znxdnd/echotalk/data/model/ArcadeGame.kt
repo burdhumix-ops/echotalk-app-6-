@@ -18,5 +18,9 @@ data class ArcadeGameState(
     val lastMoveFromRow: Int? = null,
     val lastMoveFromCol: Int? = null,
     val lastMoveToRow: Int? = null,
-    val lastMoveToCol: Int? = null
+    val lastMoveToCol: Int? = null,
+    val currentFen: String = "",
+    val moveHistory: List<String> = emptyList(),
+    val whiteTimeMs: Long = 300_000L,
+    val blackTimeMs: Long = 300_000L
 )

@@ -1,0 +1,882 @@
+ECHOTALKS — LIVING CHARACTER SYSTEM
+
+Character Design, Animation Architecture, Motion Engine, Behaviour and Interaction
+
+I want to introduce a fully animated living character into the existing EchoTalks application.
+
+This character should feel like a tiny living companion who has its own personality, physical presence, reactions, emotions and natural movements.
+
+Do not treat this as a static illustration, profile sticker, GIF, loading animation or collection of disconnected animated images.
+
+I want a complete character animation system built into the application, with a proper technical backbone responsible for controlling every part of the character and making its movements look natural, coordinated and believable.
+
+You have creative and technical freedom to study the existing project, evaluate the best implementation approach and design the architecture. Think carefully before choosing technologies or making changes. Use the existing framework and project structure wherever practical.
+
+The objective is to create something that feels like a professionally designed animated game companion inside a premium social application.
+
+---
+
+1. CHARACTER IDENTITY AND VISUAL DIRECTION
+
+Use the recently developed EchoTalks curly-haired chibi character concept as the visual direction.
+
+The character should have:
+
+- A very large, fluffy head.
+- A small, compact body.
+- Short arms and legs.
+- A soft, rounded face.
+- Large, voluminous, naturally curly dark hair.
+- Individual visible curls and layered hair volume.
+- Expressive eyebrows and eyelids.
+- Small, charming facial features.
+- A playful and slightly mischievous personality.
+- An oversized, comfortable dark hoodie.
+- Coordinated trousers and cute sneakers.
+- Small decorative details that complement the EchoTalks identity.
+
+The character should have recognizable proportions and maintain the same appearance across every animation.
+
+The curly hairstyle is an important part of its identity. Do not replace it with straight hair, smooth helmet-like hair or a generic round hair shape.
+
+Hair should have depth, layered curls, natural volume and slight movement when the character moves.
+
+The outfit should feel like actual clothing rather than a flat painted shape. Fabric should respond subtly to movement, with natural folds and slight secondary motion.
+
+Maintain consistent facial proportions, hairstyle, clothing, colours and body structure across all expressions and animation states.
+
+Visual quality
+
+Aim for:
+
+- High-quality stylized 3D appearance, if suitable for the existing framework.
+- Soft, appealing lighting.
+- Smooth rounded geometry.
+- Detailed curly hair.
+- Natural-looking shadows.
+- Clean outlines or polished material edges.
+- Subtle ambient shading.
+- Consistent proportions.
+- A polished, premium finish.
+
+Avoid an artificial plastic appearance, excessive gloss, noisy textures, harsh lighting or unnecessary visual effects.
+
+The character should remain recognizable even when displayed at a small size.
+
+---
+
+2. THE MOST IMPORTANT PART: BUILD A CENTRAL ANIMATION BACKBONE
+
+I want a proper animation architecture that acts as the central nervous system of the character.
+
+Think of it as a system that controls the character's objects, body parts, transformations, movements, timing, reactions and behaviour.
+
+Do not create individual animations that operate independently without coordination.
+
+Build a central Character Controller / Animation Manager that communicates with all character components.
+
+The exact architecture should be selected after inspecting the existing project.
+
+The system should ideally include the following layers:
+
+A. Character scene graph
+
+Create a structured hierarchy of character objects.
+
+For example:
+
+Character Root
+
+- Main Body
+  - Torso
+  - Neck
+  - Head
+    - Face
+    - Eyes
+    - Eyelids
+    - Eyebrows
+    - Mouth
+    - Hair Base
+    - Individual Hair Groups
+  - Left Arm
+  - Right Arm
+  - Left Leg
+  - Right Leg
+  - Clothing
+  - Shoes
+  - Secondary Accessories
+
+Each object should have its own transform and relationship to its parent.
+
+This should allow the character to perform coordinated movements without manually repositioning every object independently.
+
+For example, when the head rotates, the eyes, face and hair should follow it naturally while retaining their correct relative positions.
+
+When the character jumps, its body, legs, arms, clothing and hair should respond as parts of the same physical character.
+
+B. Character motion controller
+
+Build a central controller responsible for:
+
+- Position.
+- Rotation.
+- Scale.
+- Translation.
+- Head movement.
+- Body movement.
+- Arm movement.
+- Leg movement.
+- Facial expression.
+- Hair movement.
+- Clothing movement.
+- Animation timing.
+- Animation transitions.
+- Secondary motion.
+- Interaction responses.
+- Current character state.
+
+All animations should communicate with this controller.
+
+Avoid having multiple animation systems independently controlling the same object and fighting over its position or rotation.
+
+C. Animation state machine
+
+Create a proper state machine that determines what the character is doing.
+
+Possible states:
+
+- Idle.
+- Sleeping.
+- Waking up.
+- Looking around.
+- Walking.
+- Running.
+- Jumping.
+- Landing.
+- Sitting.
+- Standing.
+- Dancing.
+- Waving.
+- Playing.
+- Reacting.
+- Laughing.
+- Being surprised.
+- Feeling confused.
+- Feeling annoyed.
+- Being excited.
+- Becoming shy.
+- Resting.
+- Interacting with the interface.
+
+Each state should define its own animation behaviour, duration where appropriate, entry transition, exit transition and allowed transitions.
+
+The state machine must prevent conflicting animations.
+
+For example, the character should not simultaneously perform a sleeping animation and a running animation.
+
+Some animations should be allowed to blend, such as blinking while walking or moving the hair while sitting.
+
+D. Motion timeline and interpolation
+
+Create a reliable animation timeline that controls:
+
+- Start time.
+- Duration.
+- Delay.
+- Keyframes.
+- Easing.
+- Repetition.
+- Looping.
+- Animation speed.
+- Transition timing.
+- Completion callbacks.
+
+Use suitable interpolation rather than instantly jumping between positions.
+
+Choose natural easing curves for different movements.
+
+For example:
+
+- Soft ease-in and ease-out for body movement.
+- Quick acceleration for playful reactions.
+- Controlled deceleration when landing.
+- Gentle interpolation for head movement.
+- Spring-like movement for bouncing objects.
+- Smooth blending between animation states.
+
+Avoid robotic linear movement unless a particular movement intentionally requires it.
+
+E. Physics and secondary motion
+
+Where supported by the chosen rendering technology, introduce a lightweight secondary-motion system.
+
+The system should give the character a sense of physical weight and softness.
+
+Consider:
+
+- Spring dynamics.
+- Damped oscillation.
+- Inertia.
+- Momentum.
+- Gravity.
+- Squash and stretch.
+- Controlled overshoot.
+- Follow-through.
+- Delayed movement.
+- Soft settling.
+- Collision boundaries.
+
+Use physics carefully.
+
+The character should not shake continuously, wobble excessively or behave like a loose collection of objects.
+
+Movements must remain stable and predictable.
+
+---
+
+3. MOVEMENT LIBRARY — HOW THE CHARACTER SHOULD MOVE
+
+Build a reusable library of movements rather than hardcoding every reaction separately.
+
+Each movement should be configurable and reusable in different situations.
+
+A. Idle movement
+
+The character should never look completely frozen for long periods.
+
+While idle:
+
+- The body gently rises and falls with breathing.
+- The head makes tiny natural adjustments.
+- The eyes occasionally blink.
+- The hair has very subtle secondary movement.
+- The character occasionally changes its expression.
+- The shoulders move slightly.
+- The hands may make small adjustments.
+- The character occasionally looks around.
+
+These movements should be subtle and irregular enough to avoid looking like a repetitive mechanical loop.
+
+Use different idle variations so the same exact sequence does not repeat constantly.
+
+B. Walking
+
+Walking should look like a coordinated physical movement.
+
+Include:
+
+- Alternating leg movement.
+- Natural arm swings.
+- Slight torso rotation.
+- Head stabilization.
+- Small vertical body movement.
+- Foot placement.
+- Hair follow-through.
+- Clothing response.
+
+The character should move forward with believable momentum.
+
+Avoid sliding feet across the ground.
+
+The movement should have clear contact, passing, lift and landing phases.
+
+C. Running
+
+Running should feel faster and more energetic than walking.
+
+Include:
+
+- Faster leg cycles.
+- Increased arm movement.
+- Slight forward body lean.
+- More noticeable body bounce.
+- Hair movement caused by acceleration.
+- Clothing movement.
+- Appropriate landing and recovery.
+
+Keep the character's proportions consistent.
+
+D. Jumping
+
+Create a complete jump sequence:
+
+1. Anticipation: the character bends its knees and lowers its body.
+2. Takeoff: legs extend and the body rises.
+3. Airborne: legs and arms respond naturally.
+4. Descent: the body returns toward the ground.
+5. Landing: knees bend and the body compresses slightly.
+6. Recovery: the body returns to its normal posture.
+
+Include subtle squash and stretch without distorting the character excessively.
+
+Hair and clothing should follow the movement with slight delays.
+
+E. Sitting
+
+The character should be able to sit naturally.
+
+Include:
+
+- Body lowering.
+- Leg positioning.
+- Arm adjustments.
+- Head stabilization.
+- Clothing folds.
+- Natural settling.
+
+Allow different sitting poses, including relaxed sitting and curled-up sitting.
+
+F. Sleeping
+
+Sleeping should be especially charming.
+
+Include:
+
+- Closed eyelids.
+- Relaxed facial expression.
+- Slow breathing.
+- Slight head movement.
+- Gentle body movement.
+- Occasional subtle sleep reactions.
+- Soft settling into the sleeping pose.
+
+The character should transition naturally from idle into sleeping and from sleeping into waking.
+
+G. Dancing
+
+Create a collection of short, playful dance movements.
+
+Include:
+
+- Side-to-side movement.
+- Small jumps.
+- Arm gestures.
+- Head tilts.
+- Body rotation.
+- Foot movement.
+- Hair bounce.
+
+Use different sequences and avoid repeating a single identical dance forever.
+
+H. Waving
+
+The character should wave naturally.
+
+Include shoulder movement, elbow bending, wrist movement and a small body reaction.
+
+The hand should not move like a rigid object attached to a rotating arm.
+
+I. Looking around
+
+Create several variations:
+
+- Looking left.
+- Looking right.
+- Looking upward.
+- Looking downward.
+- Looking behind.
+- Looking toward the user.
+- Looking toward an interface object.
+
+The head should generally lead the movement, followed by the eyes where appropriate.
+
+Avoid extreme unnatural neck rotations.
+
+J. Falling and recovering
+
+Create a harmless playful stumble animation.
+
+The character should briefly lose balance, react, recover its posture and return to a suitable state.
+
+Use controlled movement and do not allow the character to disappear outside its display area.
+
+---
+
+4. HAIR ANIMATION SYSTEM
+
+Hair is one of the most important visual features.
+
+The curly hair must feel like it has volume and physical presence.
+
+Build the hair as multiple coordinated groups or strands, depending on what the rendering technology supports.
+
+Include:
+
+- Main hair mass.
+- Front curls.
+- Side curls.
+- Top curls.
+- Back curls.
+- Individual curl clusters.
+- Secondary movement controls.
+
+Hair should react to:
+
+- Walking.
+- Running.
+- Jumping.
+- Landing.
+- Head rotation.
+- Head tilting.
+- Sudden stopping.
+- Dancing.
+- Falling.
+- Recovering.
+
+Use delayed movement, inertia and damping so the hair follows the head naturally.
+
+The curls should not all move in exactly the same direction at exactly the same time.
+
+Preserve the recognizable hairstyle throughout every animation.
+
+Do not let the hair penetrate the face excessively, disappear, stretch unnaturally or lose its volume.
+
+---
+
+5. FACIAL EXPRESSION AND EMOTION SYSTEM
+
+Build a facial expression controller connected to the central animation system.
+
+Expressions should be able to blend with body animations.
+
+Create expressions for:
+
+- Neutral.
+- Happy.
+- Excited.
+- Sleepy.
+- Curious.
+- Confused.
+- Surprised.
+- Annoyed.
+- Playfully angry.
+- Embarrassed.
+- Shy.
+- Sad.
+- Proud.
+- Smug.
+- Laughing.
+- Focused.
+
+Control the following elements independently where possible:
+
+- Left eye.
+- Right eye.
+- Eyelids.
+- Eyebrows.
+- Mouth.
+- Head angle.
+- Facial pose.
+
+Include natural blinking.
+
+Blinking should not happen at an identical fixed interval forever.
+
+Occasionally use a double blink or a longer sleepy blink where appropriate.
+
+Expressions should transition smoothly rather than instantly switching between completely different faces.
+
+The character should be able to express emotions through both its face and body language.
+
+For example, when confused, it might tilt its head, narrow its eyes slightly and pause.
+
+When excited, it might raise its arms, bounce and open its eyes.
+
+When sleepy, it might lower its head, blink slowly and relax its body.
+
+---
+
+6. INTERACTIVE CHARACTER BEHAVIOUR
+
+The character should respond to user interactions.
+
+Consider interactions such as:
+
+- Tapping the character.
+- Tapping its head.
+- Tapping its body.
+- Pressing and holding.
+- Releasing after a hold.
+- Dragging, if supported.
+- Opening a screen.
+- Closing a screen.
+- Receiving an in-app event.
+- Completing an action.
+- Encountering an error.
+- Waiting without interaction.
+
+Possible responses:
+
+- A small bounce.
+- A head tilt.
+- A playful look.
+- A wave.
+- A confused expression.
+- A tiny jump.
+- A brief dance.
+- A sleepy reaction.
+- A surprised reaction.
+
+Use interaction cooldowns and animation priorities so rapid repeated taps do not break the character's state.
+
+The character should not block important buttons, navigation or text.
+
+It should be possible to disable, minimize or reposition the character if the interface needs the space.
+
+Do not introduce intrusive pop-ups.
+
+---
+
+7. AWARENESS OF THE APPLICATION
+
+Connect the character to meaningful EchoTalks application events.
+
+The character should respond to actual application state, not invented events.
+
+Examples:
+
+- When the application opens, the character can appear with a small entrance animation.
+- When a screen changes, it can react subtly.
+- When a message is successfully sent, it can make a small positive reaction.
+- When a message fails to send, it can show a concerned or confused expression.
+- When a user receives a notification, it can briefly look toward the notification area.
+- When a room is opened, it can perform a small welcoming gesture.
+- When a call successfully connects, it can show a suitable reaction.
+- When an operation is loading, it can use a calm waiting animation.
+- When the application encounters an error, it can react without pretending the operation succeeded.
+
+Do not make the character react to every single event.
+
+Use a priority system, event filtering, cooldowns and sensible timing.
+
+The character should feel alive without becoming distracting.
+
+---
+
+8. ANIMATION PRIORITY AND BLENDING
+
+Create a system that decides which animations can run together.
+
+For example:
+
+- Blinking can happen during walking.
+- Hair movement can happen during almost every body animation.
+- Facial expressions can blend with sitting or standing.
+- Sleeping should take priority over ordinary idle movement.
+- A landing animation should take priority over a normal walking cycle.
+- An important interaction should be able to interrupt a low-priority idle animation.
+
+Use animation layers or an equivalent architecture if suitable.
+
+Possible layers:
+
+1. Root movement.
+2. Body movement.
+3. Head movement.
+4. Facial expression.
+5. Eye and blink animation.
+6. Hair secondary motion.
+7. Clothing secondary motion.
+8. Interaction effects.
+
+Prevent incompatible animations from controlling the same properties simultaneously.
+
+Allow smooth transitions between states.
+
+If an animation is interrupted, make sure the character can recover cleanly rather than remaining in a half-finished pose.
+
+---
+
+9. CHARACTER MOVEMENT IN THE APP INTERFACE
+
+The character should feel integrated into the EchoTalks interface.
+
+It should be possible to display the character in different sizes and positions.
+
+Consider:
+
+- A small companion mode.
+- A larger character presentation.
+- A compact idle display.
+- An entrance animation.
+- An exit animation.
+- A temporary reaction near an interface element.
+- A resting position.
+- A repositioning animation.
+
+Maintain proper boundaries.
+
+The character must not:
+
+- Cover important controls.
+- Block text.
+- Interfere with scrolling.
+- Prevent navigation.
+- Escape the visible display.
+- Cause layout shifts.
+- Capture touches intended for other interface elements.
+
+If the character is draggable, use controlled movement with screen boundaries and a clear way to restore its position.
+
+Keep character movement independent from the layout engine so its animations do not cause the surrounding interface to jump or resize.
+
+---
+
+10. MOTION QUALITY AND PHYSICAL BELIEVABILITY
+
+Use professional animation principles:
+
+- Anticipation.
+- Follow-through.
+- Overlapping action.
+- Ease-in and ease-out.
+- Squash and stretch.
+- Arcs.
+- Timing and spacing.
+- Secondary action.
+- Pose consistency.
+- Weight and balance.
+- Controlled exaggeration.
+
+A movement should communicate what the character is doing.
+
+For example, a jump should not simply move the character upward and downward. It should have preparation, takeoff, airborne movement, landing and recovery.
+
+A head turn should not rotate the head like a mechanical hinge. The eyes can lead, the head can follow and the hair can settle afterward.
+
+A wave should involve the arm, elbow, wrist and a little body movement.
+
+A blink should involve the eyelids and appropriate facial timing.
+
+The overall result should feel soft, responsive, playful and carefully animated.
+
+---
+
+11. TECHNICAL PERFORMANCE
+
+The animation system must be efficient enough for ordinary Android phones.
+
+Inspect the existing framework before selecting the rendering and animation technology.
+
+Choose the most suitable solution for the actual project.
+
+Consider whether the character should use:
+
+- A skeletal 2D rig.
+- A layered 2D character with transform-based animation.
+- A 3D skeletal model.
+- A lightweight real-time rendering solution.
+- A hybrid approach.
+
+Make this decision based on visual quality, performance, maintainability, compatibility and project architecture.
+
+Do not introduce a heavy engine unnecessarily.
+
+Requirements:
+
+- Avoid unnecessary per-frame application-wide rebuilds.
+- Keep animation updates isolated.
+- Use efficient rendering.
+- Reuse animation assets.
+- Avoid unnecessary allocations during animation.
+- Pause or reduce animation work when the character is not visible.
+- Reduce secondary effects on lower-end devices.
+- Handle app backgrounding and resuming.
+- Clean up animation controllers and listeners.
+- Prevent memory leaks.
+- Avoid excessive battery consumption.
+- Maintain stable frame pacing.
+
+The character should remain responsive while the user navigates the application.
+
+If the device cannot sustain advanced rendering, automatically use a lighter visual mode while preserving the character's identity and essential movements.
+
+---
+
+12. ANIMATION ASSET AND DATA ARCHITECTURE
+
+Organize the character's visual assets, rigging data, animations and behaviours properly.
+
+Keep the system modular.
+
+Do not put the entire character implementation into one enormous component.
+
+Separate responsibilities into suitable modules, such as:
+
+- Character renderer.
+- Character model.
+- Character rig.
+- Character controller.
+- Animation manager.
+- Animation state machine.
+- Motion library.
+- Physics or secondary-motion controller.
+- Facial expression controller.
+- Hair controller.
+- Interaction controller.
+- Application event listener.
+- Performance manager.
+
+Use the actual project architecture when naming and organizing files.
+
+Animations should be reusable and configurable.
+
+Where possible, keep movement parameters separate from implementation code so timings, strengths, speeds and other values can be adjusted without rewriting the entire animation system.
+
+Document the important controls.
+
+---
+
+13. SELF-RECOVERY AND STABILITY
+
+The character system must recover gracefully from interruptions.
+
+Handle:
+
+- Interrupted animations.
+- Screen changes.
+- App backgrounding.
+- App resuming.
+- Rendering errors.
+- Missing optional assets.
+- Invalid animation states.
+- Unexpected interaction sequences.
+- Repeated taps.
+- Device performance drops.
+
+Provide safe default states.
+
+If a particular animation fails, the entire application must continue working.
+
+The character should return to a stable idle state when recovery is appropriate.
+
+Do not allow animation failures to crash EchoTalks or interfere with messaging, calls, authentication or navigation.
+
+---
+
+14. SOUND AND AUDIO FEEDBACK
+
+If suitable for the existing app, support optional, subtle character sound effects.
+
+Examples:
+
+- Soft footsteps.
+- Small landing sounds.
+- Gentle interaction sounds.
+- Playful reaction sounds.
+- Subtle movement feedback.
+
+Sounds must be synchronized with their corresponding animations.
+
+Provide independent sound controls and respect the application's sound settings.
+
+Do not autoplay loud sounds, repeatedly play effects or interrupt calls and other important audio.
+
+Keep sound effects optional.
+
+---
+
+15. DEVELOPMENT AND TESTING REQUIREMENTS
+
+Do not assume that the character is finished just because it appears on screen.
+
+Test the complete animation system.
+
+Check:
+
+- All character parts follow the correct hierarchy.
+- Head movements carry facial components correctly.
+- Hair responds naturally.
+- Walking does not cause foot sliding.
+- Jumping has proper anticipation and landing.
+- Sitting and sleeping maintain stable poses.
+- Facial expressions transition correctly.
+- Animation blending does not cause body distortions.
+- Repeated interactions do not break the state machine.
+- The character stays within its boundaries.
+- The character does not block app controls.
+- Performance remains acceptable on lower-end phones.
+- App navigation continues to work normally.
+- Backgrounding and resuming do not leave animations stuck.
+- No memory leaks or unnecessary background animation loops are introduced.
+
+Run the available tests and build checks.
+
+Only report tests as successful when they have actually been executed.
+
+---
+
+16. CREATIVE FREEDOM
+
+I have described the direction and expected behaviour, but I do not want you to limit your thinking to this list.
+
+Study the existing project and determine what would make the character more expressive, technically sound and enjoyable.
+
+Think about the details that make a character feel alive:
+
+- How it shifts its weight.
+- How it reacts before moving.
+- How its curls follow its head.
+- How its body settles after jumping.
+- How its eyes communicate curiosity.
+- How it behaves when nobody interacts with it.
+- How it reacts to the application.
+- How its personality becomes recognizable through movement.
+
+You may introduce additional animation variations, useful behaviours, improved architecture and creative details when they genuinely improve the result.
+
+Do not add unrelated features simply to make the implementation larger.
+
+---
+
+17. IMPLEMENTATION RULES
+
+Before implementation:
+
+1. Inspect the actual source code.
+2. Identify the current framework and rendering capabilities.
+3. Evaluate suitable animation architectures.
+4. Identify existing reusable components and assets.
+5. Plan the character hierarchy and motion system.
+6. Identify performance and compatibility risks.
+7. Choose an implementation approach that fits the project.
+
+Then implement the complete system.
+
+Preserve the existing EchoTalks application, UI, navigation, database and backend.
+
+Do not replace the application with a demo.
+
+Do not create disconnected mockups that only look animated.
+
+Do not leave essential movement functions as placeholders.
+
+Do not claim that a feature works if it is not implemented.
+
+If an important capability requires a new asset or external tool, identify the requirement clearly rather than pretending it already exists.
+
+After implementation, provide a report explaining:
+
+- The architecture selected.
+- How the character's objects are connected.
+- How the central motion controller works.
+- How animation states and transitions work.
+- How hair and facial animations work.
+- How interactions are handled.
+- How performance is controlled.
+- What was implemented and tested.
+- What remains unfinished.
+
+FINAL VISION
+
+I want the EchoTalks character to feel like a tiny animated personality living inside the application.
+
+It should not look like an image with a few moving parts.
+
+Its head, face, eyes, curls, body, arms, legs, clothing and accessories should work together as one coordinated character.
+
+Its movements should have timing, weight, anticipation, momentum, follow-through and natural recovery.
+
+The animation backbone should make it possible to add new movements, expressions and behaviours in the future without rebuilding the character from scratch.
+
+Think carefully, choose the right architecture, implement it properly and make the result feel polished, expressive, responsive and genuinely alive.

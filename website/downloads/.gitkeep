@@ -1,0 +1,2 @@
+# Place <= 25 MiB release APKs here for direct Cloudflare Pages static hosting,
+# or upload larger APKs to Cloudflare R2 (`echotalks-releases`) and update `website/data/release.json`.

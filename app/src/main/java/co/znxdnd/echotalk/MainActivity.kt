@@ -1,13 +1,19 @@
 package co.znxdnd.echotalk
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.*
@@ -21,6 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -28,22 +37,37 @@ import androidx.compose.ui.unit.sp
 import com.google.firebase.auth.FirebaseAuth
 import co.znxdnd.echotalk.ai.GeminiChatService
 import co.znxdnd.echotalk.ai.configureAppCheck
+import co.znxdnd.echotalk.calling.CallState
+import co.znxdnd.echotalk.companion.awareness.TouchEventData
+import co.znxdnd.echotalk.companion.awareness.TouchInteractionType
+import co.znxdnd.echotalk.companion.awareness.TouchPosition
+import co.znxdnd.echotalk.companion.controller.LivingCompanionController
+import co.znxdnd.echotalk.companion.model.CompanionAppEvent
+import co.znxdnd.echotalk.companion.ui.CompanionStudioDialog
+import co.znxdnd.echotalk.companion.ui.FloatingLivingCompanionOverlay
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.remote.SupabaseAuthService
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.data.repository.SessionMode
 import co.znxdnd.echotalk.di.DatabaseModule
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
 import co.znxdnd.echotalk.ui.components.*
 import co.znxdnd.echotalk.ui.screens.*
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
 import co.znxdnd.echotalk.ui.theme.EchoTalkTheme
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.echoScaffoldContainerColor
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 
 class MainActivity : ComponentActivity() {
 
     private val repository = EchoTalkRepository.getInstance()
     private val aiService = GeminiChatService()
     private val soundscapePlayer = SoundscapePlayer()
+    private var pendingNotificationPartnerId by mutableStateOf<String?>(null)
+    private var pendingNotificationRoomId by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,6 +87,7 @@ class MainActivity : ComponentActivity() {
         repository.initSettings(this)
         co.znxdnd.echotalk.calling.CallController.initialize(this)
         co.znxdnd.echotalk.fcm.FcmNotificationManager.initialize(this)
+        LivingCompanionController.getInstance(this)
         co.znxdnd.echotalk.audio.SoundEffectManager.getInstance(this)
         co.znxdnd.echotalk.audio.UiSoundManager.getInstance(this)
         co.znxdnd.echotalk.utils.PerformanceManager.getInstance(this)
@@ -70,6 +95,10 @@ class MainActivity : ComponentActivity() {
         val personalizationManager = co.znxdnd.echotalk.data.personalization.PersonalizationManager.getInstance(this)
         val soundEffectMgr = co.znxdnd.echotalk.audio.SoundEffectManager.getInstance(this)
         val uiSoundMgr = co.znxdnd.echotalk.audio.UiSoundManager.getInstance(this)
+        val chessSoundMgr = co.znxdnd.echotalk.audio.ChessSoundManager.getInstance(this)
+        val chessHaptics = co.znxdnd.echotalk.audio.ChessHaptics.getInstance(this)
+
+        co.znxdnd.echotalk.data.experience.ExperienceCoordinator.getInstance(this)
 
         fun applyFeedbackSettings(
             repoSettings: co.znxdnd.echotalk.data.local.EchoSettings,
@@ -82,10 +111,13 @@ class MainActivity : ComponentActivity() {
             val muteAudio = !repoSettings.notificationSound || !pConfig.soundEffectsEnabled
             soundEffectMgr.setMuted(muteAudio)
             uiSoundMgr.setMuted(muteAudio)
-            EchoAnimations.animationLevelGlobal = pConfig.animationLevel
-            EchoAnimations.reduceMotionGlobal = repoSettings.reduceAnimations ||
-                pConfig.animationLevel == co.znxdnd.echotalk.data.personalization.AnimationLevel.OFF ||
-                pConfig.performanceMode == co.znxdnd.echotalk.data.personalization.PerformanceMode.BATTERY_SAVER
+            chessSoundMgr.setMuted(!repoSettings.chessSoundsEnabled || muteAudio)
+            chessHaptics.enabled = repoSettings.chessHapticsEnabled && repoSettings.notificationVibration
+            chessHaptics.intensity = repoSettings.chessHapticsIntensity
+            co.znxdnd.echotalk.ui.interaction.MotionConfiguration.syncGlobalMotionState(
+                personalizationConfig = pConfig,
+                settings = repoSettings
+            )
         }
 
         applyFeedbackSettings(repository.settings.value, personalizationManager.config.value)
@@ -127,11 +159,25 @@ class MainActivity : ComponentActivity() {
             var showVaultDialog by remember { mutableStateOf(false) }
             var showPasscodeDialog by remember { mutableStateOf(false) }
             var showEditProfileDialog by remember { mutableStateOf(false) }
+            var showCompanionStudio by remember { mutableStateOf(false) }
             var selectedProfileUser by remember { mutableStateOf<User?>(null) }
+            val companionController = remember { LivingCompanionController.getInstance(this@MainActivity) }
+            val companionUiState by companionController.uiState.collectAsState()
+            val isHydratingRemote by repository.isHydratingRemote.collectAsState()
 
-            // Challenge launcher state from DMs or Discover to Arcade
+            // Challenge launcher state from DMs, Discover, deep link, or push notification to Arcade
             var challengeGameId by remember { mutableStateOf<String?>(null) }
             var challengeOpponent by remember { mutableStateOf<String?>(null) }
+            val pendingChessNav by remember {
+                co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance().pendingNavigation
+            }.collectAsState()
+            LaunchedEffect(pendingChessNav) {
+                if (pendingChessNav != null) {
+                    challengeGameId = "chess"
+                    challengeOpponent = pendingChessNav?.opponentName
+                    currentTab = NavTab.ARCADE
+                }
+            }
 
             // Hide bars when in 100% full-screen room or DM chat
             val isImmersive = activeRoomId != null || activePartnerId != null
@@ -141,13 +187,62 @@ class MainActivity : ComponentActivity() {
 
             val onboardingManager = remember { co.znxdnd.echotalk.auth.OnboardingManager.getInstance(this) }
             val onboardingState by onboardingManager.state.collectAsState()
+            val tourState by onboardingManager.tourState.collectAsState()
+            val tourTabBounds = remember { mutableStateMapOf<NavTab, androidx.compose.ui.geometry.Rect>() }
+            val authManager = remember { co.znxdnd.echotalk.auth.FirebaseAuthManager.getInstance(this@MainActivity) }
+            val wasReactivatedOnSignIn by authManager.wasReactivatedOnSignIn.collectAsState()
             var showUserGuideScreen by remember { mutableStateOf(false) }
+
+            LaunchedEffect(wasReactivatedOnSignIn) {
+                if (wasReactivatedOnSignIn) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "Welcome back! Your profile is active again.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    authManager.consumeReactivationNotice()
+                }
+            }
+
+            val appLockManager = remember { co.znxdnd.echotalk.security.AppLockManager.getInstance(this) }
+            val isAppLocked by appLockManager.isLocked.collectAsState()
+
+            val hasRootOverlay = showUserGuideScreen ||
+                showCompanionStudio ||
+                selectedProfileUser != null ||
+                showEditProfileDialog ||
+                showSoundscapeDialog ||
+                showVaultDialog ||
+                showPasscodeDialog
+
+            BackHandler(
+                enabled = hasRootOverlay || (!isImmersive && !showSettingsDialog && currentTab != NavTab.DISCOVER)
+            ) {
+                when {
+                    showUserGuideScreen -> showUserGuideScreen = false
+                    showCompanionStudio -> showCompanionStudio = false
+                    selectedProfileUser != null -> selectedProfileUser = null
+                    showEditProfileDialog -> showEditProfileDialog = false
+                    showSoundscapeDialog -> showSoundscapeDialog = false
+                    showVaultDialog -> showVaultDialog = false
+                    showPasscodeDialog -> showPasscodeDialog = false
+                    !isImmersive && !showSettingsDialog && currentTab != NavTab.DISCOVER -> {
+                        currentTab = NavTab.DISCOVER
+                        challengeGameId = null
+                    }
+                }
+            }
 
             val callController = remember { co.znxdnd.echotalk.calling.CallController.getInstance() }
             val callUiState by callController.uiState.collectAsState()
             val pendingCallPermissions by callController.permissionPromptTrigger.collectAsState()
-            val callRemoteTrack by (callController.mediaClient?.remoteVideoTrack?.collectAsState() ?: remember { mutableStateOf(null) })
-            val callLocalTrack by (callController.mediaClient?.localVideoTrack?.collectAsState() ?: remember { mutableStateOf(null) })
+            val callRemoteTrack by callController.remoteVideoTrack.collectAsState()
+            val callLocalTrack by callController.localVideoTrack.collectAsState()
+            var hasRequestedNotifPerm by remember { mutableStateOf(false) }
+
+            val notificationPermLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.RequestPermission()
+            ) { /* User decision respected gracefully */ }
 
             val callPermissionsLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -167,27 +262,100 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(currentUser.id) {
-                onboardingManager.evaluateOnboarding(currentUser.id)
+                if (currentUser.id.isNotBlank()) {
+                    onboardingManager.evaluateOnboarding(currentUser.id)
+                } else {
+                    onboardingManager.evaluateOnboarding(null)
+                }
             }
 
             LaunchedEffect(onboardingState) {
-                if (onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed &&
-                    SupabaseConfig.isConfigured &&
-                    !repository.isPreSignInPreviewSession.value
-                ) {
-                    repository.hydrateFromSupabase()
-                    FcmNotificationManager.syncCurrentTokenToBackend()
-                    SupabaseSocialRepository.getInstance().startGlobalPresence(
-                        ghostMode = repository.settings.value.ghostMode,
-                        showOnlineStatus = repository.settings.value.onlineStatus
-                    )
-                    callController.startIncomingCallListenerIfSignedIn()
-                    handleLaunchIntentExtras(intent)
+                when (onboardingState) {
+                    is co.znxdnd.echotalk.auth.OnboardingState.AuthenticationRequired -> {
+                        // Reset all active navigation tabs, dialogs, and overlays on logout / signed-out state
+                        currentTab = NavTab.DISCOVER
+                        showSettingsDialog = false
+                        showSoundscapeDialog = false
+                        showVaultDialog = false
+                        showPasscodeDialog = false
+                        showEditProfileDialog = false
+                        showCompanionStudio = false
+                        selectedProfileUser = null
+                        challengeGameId = null
+                        challengeOpponent = null
+                        showUserGuideScreen = false
+                    }
+                    is co.znxdnd.echotalk.auth.OnboardingState.Completed -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasRequestedNotifPerm) {
+                            hasRequestedNotifPerm = true
+                            val granted = ContextCompat.checkSelfPermission(
+                                this@MainActivity,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (!granted) {
+                                notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            }
+                        }
+                        if (SupabaseConfig.isConfigured &&
+                            !repository.isPreSignInPreviewSession.value &&
+                            repository.sessionMode.value == SessionMode.AUTHENTICATED
+                        ) {
+                            repository.hydrateFromSupabase()
+                            FcmNotificationManager.syncCurrentTokenToBackend()
+                            SupabaseSocialRepository.getInstance().startGlobalPresence(
+                                ghostMode = repository.settings.value.ghostMode,
+                                showOnlineStatus = repository.settings.value.onlineStatus
+                            )
+                            callController.startIncomingCallListenerIfSignedIn()
+                        }
+                        handleLaunchIntentExtras(intent)
+                        companionController.onAppEvent(CompanionAppEvent.AppOpened)
+                    }
+                    else -> Unit
+                }
+            }
+
+            LaunchedEffect(pendingNotificationPartnerId, onboardingState) {
+                val partnerId = pendingNotificationPartnerId
+                if (!partnerId.isNullOrBlank() && onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed) {
+                    repository.setActiveRoom(null)
+                    repository.setActivePartner(partnerId)
+                    currentTab = NavTab.DMS
+                    pendingNotificationPartnerId = null
+                }
+            }
+
+            LaunchedEffect(pendingNotificationRoomId, onboardingState) {
+                val roomId = pendingNotificationRoomId
+                if (!roomId.isNullOrBlank() && onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed) {
+                    repository.setActivePartner(null)
+                    repository.setActiveRoom(roomId)
+                    currentTab = NavTab.ROOMS
+                    pendingNotificationRoomId = null
                 }
             }
 
             LaunchedEffect(currentTab) {
                 personalizationManager.setLastSelectedTab(currentTab.id)
+                if (onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed) {
+                    companionController.onAppEvent(CompanionAppEvent.ScreenChanged(currentTab.id))
+                }
+            }
+
+            LaunchedEffect(activeRoomId) {
+                if (!activeRoomId.isNullOrBlank()) {
+                    companionController.onAppEvent(CompanionAppEvent.RoomJoined(activeRoomId!!))
+                }
+            }
+
+            LaunchedEffect(callUiState.state) {
+                if (callUiState.state == CallState.CONNECTED) {
+                    companionController.onAppEvent(CompanionAppEvent.CallConnected)
+                }
+            }
+
+            LaunchedEffect(isHydratingRemote) {
+                companionController.onAppEvent(CompanionAppEvent.OperationLoading(isHydratingRemote))
             }
 
             LaunchedEffect(activePartnerId) {
@@ -197,38 +365,68 @@ class MainActivity : ComponentActivity() {
             }
 
             EchoTalkTheme(theme = activeTheme) {
-                when {
-                    showUserGuideScreen -> {
-                        UserGuideScreen(onBack = { showUserGuideScreen = false })
+                val themeColors = ThemeManager.colors
+                SideEffect {
+                    val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                    insetsController.isAppearanceLightStatusBars = !themeColors.isDark
+                    insetsController.isAppearanceLightNavigationBars = !themeColors.isDark
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (themeColors.isAuroraPulse) {
+                        AuroraPulseLivingBackground(modifier = Modifier.fillMaxSize())
                     }
+                    when {
+                        showUserGuideScreen -> {
+                            UserGuideScreen(onBack = { showUserGuideScreen = false })
+                        }
                     onboardingState is co.znxdnd.echotalk.auth.OnboardingState.AuthenticationRequired -> {
                         AuthScreen(
                             onAuthSuccess = { uid ->
                                 val sbUser = SupabaseAuthService.getInstance(this@MainActivity).currentUser.value
                                 val fbUser = try { FirebaseAuth.getInstance().currentUser } catch (_: Exception) { null }
-                                when {
-                                    sbUser != null -> {
-                                        repository.setCurrentUser(
-                                            currentUser.copy(
-                                                id = sbUser.id,
-                                                name = sbUser.displayName?.ifBlank { currentUser.name } ?: currentUser.name
+                                val resolvedUid = sbUser?.id ?: fbUser?.uid ?: uid
+                                val alreadyInitializedWithHandle =
+                                    resolvedUid.isNotBlank() &&
+                                        repository.resolveCanonicalAccountId() == resolvedUid &&
+                                        repository.currentUser.value.handle.isNotBlank()
+                                if (!alreadyInitializedWithHandle) {
+                                    when {
+                                        sbUser != null -> {
+                                            repository.activateAuthenticatedSession(
+                                                canonicalUid = sbUser.id,
+                                                initialUser = User(
+                                                    id = sbUser.id,
+                                                    name = sbUser.displayName?.ifBlank { "EchoTalker" } ?: "EchoTalker",
+                                                    role = "member"
+                                                ),
+                                                firebaseUid = fbUser?.uid
                                             )
-                                        )
-                                        repository.hydrateFromSupabase()
-                                    }
-                                    fbUser != null -> {
-                                        repository.setCurrentUser(
-                                            currentUser.copy(
-                                                id = fbUser.uid,
-                                                name = fbUser.displayName?.ifBlank { currentUser.name } ?: currentUser.name
+                                            repository.hydrateFromSupabase()
+                                        }
+                                        fbUser != null -> {
+                                            repository.activateAuthenticatedSession(
+                                                canonicalUid = fbUser.uid,
+                                                initialUser = User(
+                                                    id = fbUser.uid,
+                                                    name = fbUser.displayName?.ifBlank { "EchoTalker" } ?: "EchoTalker",
+                                                    role = "member"
+                                                ),
+                                                firebaseUid = fbUser.uid
                                             )
-                                        )
+                                        }
+                                        uid.isNotBlank() -> {
+                                            repository.activateAuthenticatedSession(canonicalUid = uid)
+                                        }
                                     }
+                                } else if (sbUser != null) {
+                                    repository.hydrateFromSupabase()
                                 }
-                                onboardingManager.evaluateOnboarding(uid)
+                                onboardingManager.evaluateOnboarding(resolvedUid)
                             },
                             onPreSignInPreviewSuccess = { uid ->
-                                onboardingManager.enterPreSignInPreview(uid)
+                                if (BuildConfig.DEBUG) {
+                                    onboardingManager.enterPreSignInPreview(uid)
+                                }
                             }
                         )
                     }
@@ -237,7 +435,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background),
+                                .echoScreenBackground(),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -289,7 +487,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background),
+                                .echoScreenBackground(),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
@@ -307,15 +505,17 @@ class MainActivity : ComponentActivity() {
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onBackground
                                 )
-                                Spacer(modifier = Modifier.height(20.dp))
-                                TextButton(
-                                    onClick = { onboardingManager.emergencyEnterApp(targetUid) }
-                                ) {
-                                    Text(
-                                        text = "Taking too long? Enter EchoTalks",
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontSize = 13.sp
-                                    )
+                                if (BuildConfig.DEBUG) {
+                                    Spacer(modifier = Modifier.height(20.dp))
+                                    TextButton(
+                                        onClick = { onboardingManager.emergencyEnterApp(targetUid) }
+                                    ) {
+                                        Text(
+                                            text = "Taking too long? Enter EchoTalks",
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontSize = 13.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -325,7 +525,7 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background),
+                                .echoScreenBackground(),
                             contentAlignment = Alignment.Center
                         ) {
                             Surface(
@@ -369,7 +569,7 @@ class MainActivity : ComponentActivity() {
                                     ) {
                                         Text("Resume Setup")
                                     }
-                                    if (errorState.canContinueToApp) {
+                                    if (BuildConfig.DEBUG && errorState.canContinueToApp) {
                                         Spacer(modifier = Modifier.height(8.dp))
                                         OutlinedButton(
                                             onClick = { onboardingManager.emergencyEnterApp(errorState.userId) },
@@ -391,11 +591,37 @@ class MainActivity : ComponentActivity() {
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(MaterialTheme.colorScheme.background)
+                                    .echoScreenBackground()
+                                    .pointerInput(companionController, companionUiState.isCompanionEnabled) {
+                                        if (!companionUiState.isCompanionEnabled) return@pointerInput
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                                val primary = event.changes.firstOrNull() ?: continue
+                                                val touchType = when (event.type) {
+                                                    PointerEventType.Press -> TouchInteractionType.PRESS
+                                                    PointerEventType.Move -> TouchInteractionType.DRAG_MOVE
+                                                    PointerEventType.Release -> TouchInteractionType.RELEASE
+                                                    else -> null
+                                                }
+                                                if (touchType != null) {
+                                                    val delta = primary.position - primary.previousPosition
+                                                    companionController.onUserPointerEvent(
+                                                        TouchEventData(
+                                                            type = touchType,
+                                                            position = TouchPosition(primary.position.x, primary.position.y),
+                                                            deltaX = delta.x,
+                                                            deltaY = delta.y
+                                                        )
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
                             ) {
                                 Scaffold(
                                     modifier = Modifier.fillMaxSize(),
-                                    containerColor = MaterialTheme.colorScheme.background,
+                                    containerColor = echoScaffoldContainerColor(),
                                     topBar = {
                                         if (!isImmersive) {
                                             TopBar(
@@ -425,7 +651,15 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             )
                                     ) {
-                                        Crossfade(targetState = currentTab, label = "TabSwitch") { tab ->
+                                        AnimatedContent(
+                                            targetState = currentTab,
+                                            transitionSpec = {
+                                                val fromIdx = NavTab.allTabs.indexOf(initialState)
+                                                val toIdx = NavTab.allTabs.indexOf(targetState)
+                                                EchoAnimations.smoothSwitchSpec<NavTab>(isForward = toIdx >= fromIdx).invoke(this)
+                                            },
+                                            label = "TabSwitch"
+                                        ) { tab ->
                                             when (tab) {
                                                 NavTab.DISCOVER -> {
                                                     DiscoverScreen(
@@ -446,8 +680,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                                 NavTab.ROOMS -> {
                                                     RoomsScreen(
-                                                        repository = repository,
-                                                        onOpenDoodle = {}
+                                                        repository = repository
                                                     )
                                                 }
                                                 NavTab.DMS -> {
@@ -471,6 +704,9 @@ class MainActivity : ComponentActivity() {
                                                             challengeGameId = null
                                                         },
                                                         onStartDMWithDraft = { userId, draft ->
+                                                            if (draft.isNotBlank()) {
+                                                                personalizationManager.saveDmDraft(userId, draft)
+                                                            }
                                                             repository.setActivePartner(userId)
                                                             currentTab = NavTab.DMS
                                                         },
@@ -505,6 +741,11 @@ class MainActivity : ComponentActivity() {
 
                                 // Overlapping frosted glass floating BottomNavBar
                                 if (!isImmersive) {
+                                    val activeTourTargetTab = if (tourState.isVisible && !tourState.showCelebration) {
+                                        tourFocusTabForStep(tourState.stepIndex)
+                                    } else {
+                                        null
+                                    }
                                     BottomNavBar(
                                         activeTab = currentTab,
                                         onTabSelected = { tab ->
@@ -513,7 +754,31 @@ class MainActivity : ComponentActivity() {
                                         },
                                         dmBadgeCount = pendingCount,
                                         currentUser = currentUser,
+                                        tourFocusTab = activeTourTargetTab,
+                                        onTabBoundsChanged = { tab, rect ->
+                                            tourTabBounds[tab] = rect
+                                        },
                                         modifier = Modifier.align(Alignment.BottomCenter)
+                                    )
+                                }
+
+                                // Non-blocking draggable Living Companion Overlay
+                                val hasBlockingOverlay = showSettingsDialog ||
+                                    showSoundscapeDialog ||
+                                    showVaultDialog ||
+                                    showPasscodeDialog ||
+                                    showEditProfileDialog ||
+                                    showCompanionStudio ||
+                                    selectedProfileUser != null ||
+                                    callUiState.isIncomingVisible ||
+                                    callUiState.isModalVisible
+
+                                if (companionUiState.isCompanionEnabled && !callUiState.isIncomingVisible && !callUiState.isModalVisible) {
+                                    FloatingLivingCompanionOverlay(
+                                        controller = companionController,
+                                        isImmersiveScreen = isImmersive,
+                                        isPaused = hasBlockingOverlay,
+                                        onOpenStudio = { showCompanionStudio = true }
                                     )
                                 }
                             }
@@ -585,6 +850,13 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 }
+
+                if (showCompanionStudio) {
+                    CompanionStudioDialog(
+                        controller = companionController,
+                        onDismiss = { showCompanionStudio = false }
+                    )
+                }
                     }
                 }
 
@@ -613,6 +885,44 @@ class MainActivity : ComponentActivity() {
                         onDismissTerminal = { callController.dismissModal() }
                     )
                 }
+
+                if (isAppLocked &&
+                    onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed &&
+                    !callUiState.isIncomingVisible &&
+                    !callUiState.isModalVisible
+                ) {
+                    AppLockScreenOverlay(
+                        appLockManager = appLockManager,
+                        userName = currentUser.name
+                    )
+                }
+
+                val canShowFirstTimeTour = onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed &&
+                    tourState.isVisible &&
+                    !isImmersive &&
+                    !isAppLocked &&
+                    !callUiState.isIncomingVisible &&
+                    !callUiState.isModalVisible &&
+                    !showSettingsDialog &&
+                    !showUserGuideScreen &&
+                    !showEditProfileDialog &&
+                    !showSoundscapeDialog &&
+                    !showVaultDialog &&
+                    !showPasscodeDialog &&
+                    !showCompanionStudio &&
+                    selectedProfileUser == null
+
+                if (canShowFirstTimeTour) {
+                    FirstTimeTourOverlay(
+                        tourState = tourState,
+                        tabBounds = tourTabBounds,
+                        onNext = { onboardingManager.advanceTourStep() },
+                        onBack = { onboardingManager.prevTourStep() },
+                        onSkip = { onboardingManager.skipOrDismissTour() },
+                        onFinishCelebration = { onboardingManager.skipOrDismissTour() }
+                    )
+                }
+                }
             }
         }
     }
@@ -624,7 +934,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleLaunchIntentExtras(launchIntent: Intent?) {
+        val dataUri = launchIntent?.data
+        if (dataUri != null && dataUri.scheme == "echotalk" && dataUri.host == "chess") {
+            val code = dataUri.getQueryParameter("code")
+                ?: co.znxdnd.echotalk.data.remote.ChessOnlineRepository.parseChallengeCodeFromUri(dataUri.toString())
+            val gameIdParam = dataUri.getQueryParameter("game_id")
+            co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance().setPendingNavigation(
+                co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                    challengeCode = code,
+                    gameId = gameIdParam
+                )
+            )
+            launchIntent.data = null
+        }
+
         val extras = launchIntent?.extras ?: return
+        val chessChallengeId = extras.getString("CHESS_CHALLENGE_ID")
+        val chessChallengeCode = extras.getString("CHESS_CHALLENGE_CODE")
+        val chessGameId = extras.getString("CHESS_GAME_ID")
+        if (!chessChallengeId.isNullOrBlank() || !chessChallengeCode.isNullOrBlank() || !chessGameId.isNullOrBlank()) {
+            co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance().setPendingNavigation(
+                co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                    challengeId = chessChallengeId,
+                    challengeCode = chessChallengeCode,
+                    gameId = chessGameId,
+                    opponentName = extras.getString("CHESS_OPPONENT_NAME")
+                )
+            )
+            launchIntent.removeExtra("CHESS_CHALLENGE_ID")
+            launchIntent.removeExtra("CHESS_CHALLENGE_CODE")
+            launchIntent.removeExtra("CHESS_GAME_ID")
+            launchIntent.removeExtra("CHESS_OPPONENT_NAME")
+        }
+
         val callId = extras.getString("CALL_ID")
         if (!callId.isNullOrBlank()) {
             val callType = extras.getString("CALL_TYPE")
@@ -638,11 +980,26 @@ class MainActivity : ComponentActivity() {
             )
             launchIntent.removeExtra("CALL_ID")
         }
+        val partnerId = extras.getString("ACTIVE_PARTNER_ID")
+        if (!partnerId.isNullOrBlank()) {
+            pendingNotificationPartnerId = partnerId
+            launchIntent.removeExtra("ACTIVE_PARTNER_ID")
+        }
+        val roomId = extras.getString("ROOM_ID")
+        if (!roomId.isNullOrBlank()) {
+            pendingNotificationRoomId = roomId
+            launchIntent.removeExtra("ROOM_ID")
+        }
     }
 
     override fun onPause() {
         super.onPause()
-        if (SupabaseConfig.isConfigured && !repository.isPreSignInPreviewSession.value) {
+        co.znxdnd.echotalk.audio.ChessHaptics.getInstance(this).isAppInForeground = false
+        LivingCompanionController.getInstance(this).onAppBackgrounded()
+        if (SupabaseConfig.isConfigured &&
+            !repository.isPreSignInPreviewSession.value &&
+            repository.sessionMode.value == SessionMode.AUTHENTICATED
+        ) {
             lifecycleScope.launch {
                 val repo = SupabaseSocialRepository.getInstance()
                 repo.setPresenceSharingEnabled(false)
@@ -655,11 +1012,22 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        co.znxdnd.echotalk.security.AppLockManager.getInstance(this).onAppBackgrounded()
+    }
+
     override fun onResume() {
         super.onResume()
+        co.znxdnd.echotalk.audio.ChessHaptics.getInstance(this).isAppInForeground = true
+        co.znxdnd.echotalk.security.AppLockManager.getInstance(this).onAppForegrounded()
+        LivingCompanionController.getInstance(this).onAppForegrounded()
         val queueMgr = co.znxdnd.echotalk.data.local.OfflineQueueManager.getInstance(this)
         co.znxdnd.echotalk.utils.ResilienceGuardian.onAppForegrounded(this, repository, queueMgr)
-        if (SupabaseConfig.isConfigured && !repository.isPreSignInPreviewSession.value) {
+        if (SupabaseConfig.isConfigured &&
+            !repository.isPreSignInPreviewSession.value &&
+            repository.sessionMode.value == SessionMode.AUTHENTICATED
+        ) {
             lifecycleScope.launch {
                 val repo = SupabaseSocialRepository.getInstance()
                 val visibleOnline = repository.settings.value.onlineStatus && !repository.settings.value.ghostMode

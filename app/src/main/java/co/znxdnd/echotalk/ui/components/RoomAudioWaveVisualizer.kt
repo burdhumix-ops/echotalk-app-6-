@@ -31,6 +31,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseTurquoise
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import kotlin.math.*
 
 /**
@@ -111,19 +121,35 @@ fun RoomAudioWaveVisualizer(
         label = "visualizerAmplitude"
     )
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     // Animated glow color transitions based on activity
     val primaryWaveColor by animateColorAsState(
-        targetValue = if (speakerState.isSpeaking) Color(0xFF22D3EE) else Color(0xFF64748B),
+        targetValue = when {
+            isAuroraPulse && speakerState.isSpeaking -> AuroraPulseRoyalBlue
+            isAuroraPulse -> AuroraPulseInkSecondary.copy(alpha = 0.45f)
+            speakerState.isSpeaking -> Color(0xFF22D3EE)
+            else -> Color(0xFF64748B)
+        },
         animationSpec = tween(durationMillis = 350),
         label = "primaryWaveColor"
     )
     val secondaryWaveColor by animateColorAsState(
-        targetValue = if (speakerState.isSpeaking) Color(0xFF818CF8) else Color(0xFF475569),
+        targetValue = when {
+            isAuroraPulse && speakerState.isSpeaking -> AuroraPulseTurquoise
+            isAuroraPulse -> AuroraPulseElectricBlue.copy(alpha = 0.35f)
+            speakerState.isSpeaking -> Color(0xFF818CF8)
+            else -> Color(0xFF475569)
+        },
         animationSpec = tween(durationMillis = 350),
         label = "secondaryWaveColor"
     )
     val tertiaryWaveColor by animateColorAsState(
-        targetValue = if (speakerState.isSpeaking) Color(0xFFA855F7) else Color(0xFF334155),
+        targetValue = when {
+            isAuroraPulse && speakerState.isSpeaking -> AuroraPulseViolet
+            isAuroraPulse -> AuroraPulseViolet.copy(alpha = 0.30f)
+            speakerState.isSpeaking -> Color(0xFFA855F7)
+            else -> Color(0xFF334155)
+        },
         animationSpec = tween(durationMillis = 350),
         label = "tertiaryWaveColor"
     )
@@ -133,10 +159,11 @@ fun RoomAudioWaveVisualizer(
             .fillMaxWidth()
             .clip(RoundedCornerShape(20.dp))
             .testTag("room_audio_wave_visualizer"),
-        color = Color(0xF00A111E),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)),
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp
+        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE) else Color(0xF00A111E),
+        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE)
+        else androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)),
+        tonalElevation = if (isAuroraPulse) 0.dp else 6.dp,
+        shadowElevation = if (isAuroraPulse) 4.dp else 8.dp
     ) {
         Column(
             modifier = Modifier
@@ -156,7 +183,7 @@ fun RoomAudioWaveVisualizer(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = onSpeakerClick != null) { onSpeakerClick?.invoke() }
-                        .background(Color(0xFF131F33))
+                        .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color(0xFF131F33))
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     // Pulsing status dot
@@ -172,14 +199,15 @@ fun RoomAudioWaveVisualizer(
                             Text(
                                 text = if (speakerState.isSpeaking) "Speaking:" else "Idle / Standby",
                                 fontSize = 10.sp,
-                                color = if (speakerState.isSpeaking) Color(0xFF38BDF8) else Color.Gray,
+                                color = if (speakerState.isSpeaking) (if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF38BDF8))
+                                else (if (isAuroraPulse) AuroraPulseInkSecondary else Color.Gray),
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
                                 text = speakerState.speakerName,
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.White
+                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
                             )
                         }
                     }
@@ -195,8 +223,15 @@ fun RoomAudioWaveVisualizer(
                         val isSelected = visualizerMode == mode
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) Color(0xFF1E3A8A) else Color(0x331E293B),
-                            border = if (isSelected) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF38BDF8)) else null,
+                            color = when {
+                                isAuroraPulse && isSelected -> AuroraPulseRoyalBlue
+                                isAuroraPulse -> auroraGlassColor(AuroraGlassTint.CYAN)
+                                isSelected -> Color(0xFF1E3A8A)
+                                else -> Color(0x331E293B)
+                            },
+                            border = if (isSelected && !isAuroraPulse) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF38BDF8))
+                            else if (isAuroraPulse && !isSelected) auroraGlassBorder(0.75f, AuroraGlassTint.CYAN)
+                            else null,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { visualizerMode = mode }
@@ -206,7 +241,12 @@ fun RoomAudioWaveVisualizer(
                                 text = mode.label,
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) Color(0xFF67E8F9) else Color(0xFF94A3B8),
+                                color = when {
+                                    isAuroraPulse && isSelected -> Color.White
+                                    isAuroraPulse -> AuroraPulseInkPrimary
+                                    isSelected -> Color(0xFF67E8F9)
+                                    else -> Color(0xFF94A3B8)
+                                },
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -222,8 +262,11 @@ fun RoomAudioWaveVisualizer(
                     .fillMaxWidth()
                     .height(96.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF040812))
-                    .border(0.5.dp, Color(0xFF1E293B), RoundedCornerShape(14.dp)),
+                    .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xFF040812))
+                    .then(
+                        if (isAuroraPulse) Modifier.border(auroraGlassBorder(0.75f, AuroraGlassTint.CYAN), RoundedCornerShape(14.dp))
+                        else Modifier.border(0.5.dp, Color(0xFF1E293B), RoundedCornerShape(14.dp))
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 when (visualizerMode) {

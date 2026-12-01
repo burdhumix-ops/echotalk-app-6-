@@ -12,8 +12,11 @@ interface PushRequestBody {
   client_msg_id?: string;
   call_id?: string;
   call_type?: "audio" | "video";
+  challenge_id?: string;
+  challenge_code?: string;
+  chess_game_id?: string;
   preview_text?: string;
-  notification_type?: "dm" | "msg_req" | "conn_req" | "room_mentions" | "room_invite" | "incoming_call" | "missed_call";
+  notification_type?: "dm" | "msg_req" | "conn_req" | "room_mentions" | "room_invite" | "incoming_call" | "missed_call" | "chess_challenge";
 }
 
 interface ServiceAccount {
@@ -224,7 +227,8 @@ Deno.serve(async (req: Request) => {
       (nType === "room_invite" && prefs.notify_room_invitations !== false) ||
       (nType === "room_mentions" && prefs.notify_room_mentions !== false) ||
       (nType === "incoming_call" && prefs.notify_incoming_calls !== false && prefs.allow_incoming_calls !== false) ||
-      (nType === "missed_call" && prefs.notify_missed_calls !== false);
+      (nType === "missed_call" && prefs.notify_missed_calls !== false) ||
+      nType === "chess_challenge";
 
     if (!allowedByPrefs) {
       return new Response(JSON.stringify({ sent: 0, skipped: true, reason: "Muted by recipient preferences" }), {
@@ -252,7 +256,9 @@ Deno.serve(async (req: Request) => {
           ? `Missed ${callLabel} from ${senderName}`
           : nType === "conn_req"
             ? `${senderName} wants to connect`
-            : `New message from ${senderName}`;
+            : nType === "chess_challenge"
+              ? `Chess Challenge from ${senderName}`
+              : `New message from ${senderName}`;
     const androidChannelId =
       nType === "incoming_call" ? "echotalk_calls_channel" : "echotalk_messages_channel";
 
@@ -283,6 +289,9 @@ Deno.serve(async (req: Request) => {
                 room_id: body.room_id ?? "",
                 call_id: body.call_id ?? "",
                 call_type: body.call_type ?? "",
+                challenge_id: body.challenge_id ?? "",
+                challenge_code: body.challenge_code ?? "",
+                chess_game_id: body.chess_game_id ?? "",
                 notification_type: nType,
               },
               android: {

@@ -1,5 +1,6 @@
 package co.znxdnd.echotalk.ui.components
 
+import android.os.Build
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -24,7 +25,22 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.User
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseCyan
+import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseMagenta
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 
 @Composable
 fun TopBar(
@@ -36,7 +52,9 @@ fun TopBar(
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
+    val themeColors = ThemeManager.colors
     val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val isAuroraPulse = themeColors.isAuroraPulse
 
     // 15x App Logo Tap Gateway Trigger logic
     var logoTapCount by remember { mutableIntStateOf(0) }
@@ -58,7 +76,12 @@ fun TopBar(
             view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             view.postDelayed({
                 try {
-                    view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                    val confirmCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.CONFIRM
+                    } else {
+                        HapticFeedbackConstants.VIRTUAL_KEY
+                    }
+                    view.performHapticFeedback(confirmCode)
                 } catch (_: Exception) {}
             }, 100)
             onTriggerBackdoor()
@@ -66,24 +89,56 @@ fun TopBar(
     }
 
     // Theme-adaptive translucent bar with soft gradient fade and subtle 1px bottom hairline
-    val headerBrush = Brush.verticalGradient(
-        colors = listOf(
-            MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkTheme) 0.88f else 0.94f),
-            MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkTheme) 0.72f else 0.84f),
-            MaterialTheme.colorScheme.background.copy(alpha = if (isDarkTheme) 0.48f else 0.62f)
+    val headerBrush = if (isAuroraPulse) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0x99EEFCFF),
+                Color(0x52E4F5FF),
+                Color.Transparent
+            )
         )
-    )
-    val hairlineColor = if (isDarkTheme) {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
     } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+        Brush.verticalGradient(
+            colors = listOf(
+                MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkTheme) 0.88f else 0.94f),
+                MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkTheme) 0.72f else 0.84f),
+                MaterialTheme.colorScheme.background.copy(alpha = if (isDarkTheme) 0.48f else 0.62f)
+            )
+        )
     }
-    val pillColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkTheme) 0.55f else 0.75f)
+    val hairlineColor = when {
+        isAuroraPulse -> Color.White.copy(alpha = 0.55f)
+        isDarkTheme -> MaterialTheme.colorScheme.outline.copy(alpha = 0.22f)
+        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.16f)
+    }
+    val pillColor = if (isAuroraPulse) {
+        auroraGlassColor(AuroraGlassTint.CYAN)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDarkTheme) 0.55f else 0.75f)
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(headerBrush)
+            .registerPhysicsSurface(
+                surfaceId = "top_bar_header_surface",
+                material = SurfaceMaterial.WALKABLE_BAR,
+                shape = SurfaceShape.ROUNDED_BAR
+            )
+            .registerInteractiveElement(
+                elementId = "top_bar_header_surface",
+                isInteractive = true,
+                isGrabbable = true,
+                isSittable = true,
+                anchors = listOf(
+                    InteractionAnchor("top_bar_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                    InteractionAnchor("top_bar_hang", AnchorRole.HANG_EDGE, 0.2f, 1f),
+                    InteractionAnchor("top_bar_peek", AnchorRole.PEEK_CORNER, 0.88f, 1f)
+                ),
+                responseType = InteractiveResponseType.PEEK_EDGE,
+                isSafeForAutonomousPlay = true
+            )
     ) {
         Row(
             modifier = Modifier
@@ -114,12 +169,18 @@ fun TopBar(
                         val spacing = 2.dp.toPx()
                         val heights = listOf(0.40f, 0.95f, 0.65f, 0.85f)
                         val startX = (size.width - (heights.size * barWidth + (heights.size - 1) * spacing)) / 2f
+                        val auroraBars = listOf(
+                            AuroraPulseCyan,
+                            AuroraPulseElectricBlue,
+                            AuroraPulseViolet,
+                            AuroraPulseMagenta
+                        )
                         heights.forEachIndexed { i, hRatio ->
                             val h = size.height * hRatio
                             val x = startX + i * (barWidth + spacing)
                             val y = (size.height - h) / 2f
                             drawRoundRect(
-                                color = Color(0xFFE8A5C8),
+                                color = if (isAuroraPulse) auroraBars[i % auroraBars.size] else Color(0xFFE8A5C8),
                                 topLeft = Offset(x, y),
                                 size = Size(barWidth, h),
                                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(barWidth / 2f)
@@ -197,12 +258,12 @@ fun TopBar(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(pillColor)
+                        .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else pillColor)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Settings,
                         contentDescription = "Settings",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (isAuroraPulse) AuroraPulseRoyalBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp)
                     )
                 }

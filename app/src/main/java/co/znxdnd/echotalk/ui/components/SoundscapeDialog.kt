@@ -19,6 +19,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 
 @Composable
 fun SoundscapeDialog(
@@ -27,15 +31,17 @@ fun SoundscapeDialog(
 ) {
     var activeMode by remember { mutableStateOf(player.activeMode) }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             modifier = Modifier
                 .width(320.dp)
                 .wrapContentHeight(),
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-            tonalElevation = 8.dp
+            color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, MaterialTheme.colorScheme.surface),
+            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+            else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            tonalElevation = if (isAuroraPulse) 0.dp else 8.dp
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -97,7 +103,8 @@ fun SoundscapeDialog(
                                     activeMode = mode
                                 },
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                            else echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant),
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,
                                 if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent

@@ -34,6 +34,12 @@ import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.screens.DiscoverProfileCard
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.ui.theme.echoScaffoldContainerColor
 import co.znxdnd.echotalk.utils.getCountryFlag
 import kotlinx.coroutines.launch
 
@@ -141,17 +147,23 @@ fun EditProfileDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
-        ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header Bar with Live Preview & Save Buttons
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 4.dp
-                ) {
+        val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (isAuroraPulse) {
+                AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+            }
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = echoScaffoldContainerColor()
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Header Bar with Live Preview & Save Buttons
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surface),
+                        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN) else null,
+                        tonalElevation = if (isAuroraPulse) 0.dp else 4.dp
+                    ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -376,8 +388,8 @@ fun EditProfileDialog(
                                                         photos.add(nextPhoto)
                                                     },
                                                 shape = RoundedCornerShape(14.dp),
-                                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant),
+                                                border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE) else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                             ) {
                                                 Column(
                                                     modifier = Modifier.fillMaxSize(),
@@ -467,7 +479,8 @@ fun EditProfileDialog(
                                                 .clip(RoundedCornerShape(12.dp))
                                                 .clickable { audioPreviewTitle = snippet },
                                             shape = RoundedCornerShape(12.dp),
-                                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant,
+                                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                            else echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, MaterialTheme.colorScheme.surfaceVariant),
                                             border = androidx.compose.foundation.BorderStroke(
                                                 1.dp,
                                                 if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
@@ -591,6 +604,7 @@ fun EditProfileDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -21,7 +21,7 @@ object FcmNotificationManager {
 
     private const val TAG = "FcmNotificationManager"
     private val ioScope = CoroutineScope(Dispatchers.IO)
-    private val _fcmToken = MutableStateFlow<String?>("fcm_token_${System.currentTimeMillis()}")
+    private val _fcmToken = MutableStateFlow<String?>(null)
     val fcmToken: StateFlow<String?> = _fcmToken.asStateFlow()
 
     fun initialize(context: Context) {
@@ -37,7 +37,7 @@ object FcmNotificationManager {
                             _fcmToken.value = token
                             EchoTalkRepository.getInstance().setFcmToken(token)
                             syncTokenToBackend(token)
-                            Log.i(TAG, "Fetched FCM Token: $token")
+                            Log.i(TAG, "FCM registration token initialized (len=${token.length})")
                         }
                     } else {
                         Log.w(TAG, "Fetching FCM registration token failed", task.exception)
@@ -50,7 +50,7 @@ object FcmNotificationManager {
 
     fun syncCurrentTokenToBackend() {
         val token = _fcmToken.value ?: return
-        if (!token.startsWith("fcm_token_")) {
+        if (token.isNotBlank() && !token.startsWith("fcm_token_")) {
             syncTokenToBackend(token)
         }
     }

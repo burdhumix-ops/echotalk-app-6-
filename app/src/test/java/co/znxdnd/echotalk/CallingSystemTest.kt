@@ -1,6 +1,10 @@
 package co.znxdnd.echotalk
 
 import android.Manifest
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -42,7 +46,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -236,7 +240,7 @@ class CallingSystemTest {
 
         val partner = testPartner()
         controller.startOutgoingCall(partner, CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(CallState.OUTGOING_RINGING, controller.uiState.value.state)
         assertTrue(signaling.sentPushes.any { it.startsWith("incoming_call:") })
@@ -253,7 +257,7 @@ class CallingSystemTest {
                 status = "accepted"
             )
         )
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(CallState.CONNECTED, controller.uiState.value.state)
         assertTrue(media.connected)
@@ -262,7 +266,7 @@ class CallingSystemTest {
 
         // Mute / unmute microphone
         controller.toggleMute()
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(controller.uiState.value.isMuted)
         assertEquals(false, media.lastMicEnabled)
 
@@ -272,18 +276,18 @@ class CallingSystemTest {
 
         // Network interruption & automatic recovery
         media.emitEvent(CallMediaEvent.Reconnecting)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.RECONNECTING, controller.uiState.value.state)
         assertTrue(controller.uiState.value.isPoorConnection)
 
         media.emitEvent(CallMediaEvent.Reconnected)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.CONNECTED, controller.uiState.value.state)
         assertFalse(controller.uiState.value.isPoorConnection)
 
         // End call releases hardware & updates signaling
         controller.endCall()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.ENDED, controller.uiState.value.state)
         assertTrue(media.released)
         assertTrue(signaling.statusUpdates.any { it.second == "ended" })
@@ -306,11 +310,11 @@ class CallingSystemTest {
 
         val partner = testPartner()
         controller.startOutgoingCall(partner, CallType.VIDEO)
-        advanceUntilIdle()
+        runCurrent()
 
         // Duplicate call trigger while already active must be ignored cleanly
         controller.startOutgoingCall(partner, CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(1, signaling.createCount)
         assertEquals(CallType.VIDEO, controller.uiState.value.callType)
 
@@ -324,7 +328,7 @@ class CallingSystemTest {
                 status = "accepted"
             )
         )
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals(CallState.CONNECTED, controller.uiState.value.state)
         assertTrue(controller.uiState.value.isCameraEnabled)
@@ -332,17 +336,17 @@ class CallingSystemTest {
         assertEquals(AudioOutputRoute.SPEAKERPHONE, controller.uiState.value.activeAudioRoute)
 
         controller.flipCamera()
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.uiState.value.isFrontCamera)
         assertFalse(media.lastFrontCamera)
 
         controller.toggleCamera()
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(controller.uiState.value.isCameraEnabled)
         assertEquals(false, media.lastCameraEnabled)
 
         controller.endCall()
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(media.released)
         scope.cancel()
     }
@@ -371,24 +375,24 @@ class CallingSystemTest {
 
         // Test Reject
         controller.receiveIncomingCall(invite)
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(controller.uiState.value.isIncomingVisible)
         controller.rejectIncomingCall()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.IDLE, controller.uiState.value.state)
         assertTrue(signaling.statusUpdates.contains("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" to "rejected"))
 
         // Test Accept
         controller.receiveIncomingCall(invite)
-        advanceUntilIdle()
+        runCurrent()
         controller.acceptIncomingCall()
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.CONNECTED, controller.uiState.value.state)
         assertTrue(media.connected)
         assertTrue(signaling.statusUpdates.contains("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb" to "accepted"))
 
         controller.endCall()
-        advanceUntilIdle()
+        runCurrent()
         scope.cancel()
     }
 
@@ -412,7 +416,7 @@ class CallingSystemTest {
         )
 
         controller.startOutgoingCall(testPartner(), CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
 
         // First call requests microphone only and does not start signaling yet
         assertEquals(CallState.REQUESTING_PERMISSIONS, controller.uiState.value.state)
@@ -424,7 +428,7 @@ class CallingSystemTest {
             grantResults = mapOf(Manifest.permission.RECORD_AUDIO to false),
             permanentlyDeniedMap = mapOf(Manifest.permission.RECORD_AUDIO to true)
         )
-        advanceUntilIdle()
+        runCurrent()
         assertTrue(controller.uiState.value.permissionRationaleVisible)
         assertTrue(controller.uiState.value.permissionPermanentlyDenied)
 
@@ -434,21 +438,21 @@ class CallingSystemTest {
             grantResults = mapOf(Manifest.permission.RECORD_AUDIO to true),
             permanentlyDeniedMap = emptyMap()
         )
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.OUTGOING_RINGING, controller.uiState.value.state)
         assertEquals(1, signaling.createCount)
 
         controller.endCall()
-        advanceUntilIdle()
+        runCurrent()
 
         // Second call starts immediately without permission prompt because OS remembers grant
         controller.startOutgoingCall(testPartner(), CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
         assertNull(controller.permissionPromptTrigger.value)
         assertEquals(CallState.OUTGOING_RINGING, controller.uiState.value.state)
 
         controller.endCall()
-        advanceUntilIdle()
+        runCurrent()
         scope.cancel()
     }
 
@@ -468,14 +472,14 @@ class CallingSystemTest {
         // 1. Busy
         signaling.invitationResultStatus = "busy"
         controller.startOutgoingCall(testPartner(), CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.BUSY, controller.uiState.value.state)
         controller.dismissModal()
 
         // 2. Unavailable
         signaling.invitationResultStatus = "unavailable"
         controller.startOutgoingCall(testPartner(), CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.UNAVAILABLE, controller.uiState.value.state)
         controller.dismissModal()
 
@@ -485,7 +489,7 @@ class CallingSystemTest {
             TokenFetchFailure.LiveKitNotConfigured("Missing LIVEKIT_API_SECRET")
         )
         controller.startOutgoingCall(testPartner(), CallType.AUDIO)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.FAILED, controller.uiState.value.state)
         assertFalse(media.connected)
         controller.dismissModal()
@@ -495,7 +499,7 @@ class CallingSystemTest {
             TokenFetchFailure.FreeLimitReached("5,000 participant-minutes reached")
         )
         controller.startOutgoingCall(testPartner(), CallType.VIDEO)
-        advanceUntilIdle()
+        runCurrent()
         assertEquals(CallState.LIMIT_REACHED, controller.uiState.value.state)
         assertFalse(media.connected)
 
@@ -531,30 +535,7 @@ class CallingSystemTest {
         var muted = false
         var ended = false
 
-        composeRule.setContent {
-            EchoTalkTheme {
-                IncomingCallOverlay(
-                    invite = IncomingCallInvite(
-                        callId = "call-ui-1",
-                        roomName = "room-1",
-                        callerId = partner.id,
-                        calleeId = "me",
-                        caller = partner,
-                        callType = CallType.VIDEO
-                    ),
-                    onAccept = { accepted = true },
-                    onReject = { rejected = true }
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("incoming_call_overlay").assertIsDisplayed()
-        composeRule.onNodeWithText("Incoming Video Call").assertIsDisplayed()
-        composeRule.onNodeWithTag("incoming_call_accept_button").performClick()
-        assertTrue(accepted)
-        composeRule.onNodeWithTag("incoming_call_reject_button").performClick()
-        assertTrue(rejected)
-
+        var showIncoming by mutableStateOf(true)
         val stateFlow = MutableStateFlow(
             CallUiState(
                 callId = "call-ui-2",
@@ -571,22 +552,48 @@ class CallingSystemTest {
 
         composeRule.setContent {
             EchoTalkTheme {
-                CallModalDialog(
-                    uiState = stateFlow.value,
-                    remoteVideoTrack = null,
-                    localVideoTrack = null,
-                    onInitRenderer = {},
-                    onToggleMute = { muted = !muted },
-                    onToggleCamera = {},
-                    onFlipCamera = {},
-                    onSelectAudioRoute = {},
-                    onRetryPermission = {},
-                    onDismissPermissionRationale = {},
-                    onEndCall = { ended = true },
-                    onDismissTerminal = {}
-                )
+                if (showIncoming) {
+                    IncomingCallOverlay(
+                        invite = IncomingCallInvite(
+                            callId = "call-ui-1",
+                            roomName = "room-1",
+                            callerId = partner.id,
+                            calleeId = "me",
+                            caller = partner,
+                            callType = CallType.VIDEO
+                        ),
+                        onAccept = { accepted = true },
+                        onReject = { rejected = true }
+                    )
+                } else {
+                    val collectedUiState by stateFlow.collectAsState()
+                    CallModalDialog(
+                        uiState = collectedUiState,
+                        remoteVideoTrack = null,
+                        localVideoTrack = null,
+                        onInitRenderer = {},
+                        onToggleMute = { muted = !muted },
+                        onToggleCamera = {},
+                        onFlipCamera = {},
+                        onSelectAudioRoute = {},
+                        onRetryPermission = {},
+                        onDismissPermissionRationale = {},
+                        onEndCall = { ended = true },
+                        onDismissTerminal = {}
+                    )
+                }
             }
         }
+
+        composeRule.onNodeWithTag("incoming_call_overlay").assertIsDisplayed()
+        composeRule.onNodeWithText("Incoming Video Call").assertIsDisplayed()
+        composeRule.onNodeWithTag("incoming_call_accept_button").performClick()
+        assertTrue(accepted)
+        composeRule.onNodeWithTag("incoming_call_reject_button").performClick()
+        assertTrue(rejected)
+
+        showIncoming = false
+        composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("call_modal_dialog").assertIsDisplayed()
         composeRule.onNodeWithTag("call_poor_network_banner").assertIsDisplayed()

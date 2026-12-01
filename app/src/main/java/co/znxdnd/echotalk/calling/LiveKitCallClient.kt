@@ -275,34 +275,46 @@ class LiveKitRoomCallClient(
     override fun selectAudioRoute(route: AudioOutputRoute) {
         val handler = audioHandler
         if (handler != null) {
-            val match = handler.availableAudioDevices.firstOrNull { device ->
-                mapAudioDevice(device) == route
-            }
+            val match = runCatching {
+                handler.availableAudioDevices.firstOrNull { device ->
+                    mapAudioDevice(device) == route
+                }
+            }.getOrNull()
             if (match != null) {
-                handler.selectDevice(match)
-                _activeAudioRoute.value = route
-                return
+                val switched = runCatching {
+                    handler.selectDevice(match)
+                }
+                if (switched.isSuccess) {
+                    _activeAudioRoute.value = route
+                    return
+                } else {
+                    Log.w(TAG, "AudioSwitch selectDevice failed (${route.name}): ${switched.exceptionOrNull()?.message}")
+                }
             }
         }
-        // Fallback via Android AudioManager when AudioSwitch device list isn't populated
+        // Fallback via Android AudioManager when AudioSwitch device list isn't populated or BLUETOOTH_CONNECT missing
         val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        am.mode = AudioManager.MODE_IN_COMMUNICATION
-        @Suppress("DEPRECATION")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val targetType = when (route) {
-                AudioOutputRoute.SPEAKERPHONE -> android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                AudioOutputRoute.EARPIECE -> android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
-                AudioOutputRoute.BLUETOOTH -> android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-                AudioOutputRoute.WIRED_HEADSET -> android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+        runCatching {
+            am.mode = AudioManager.MODE_IN_COMMUNICATION
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val targetType = when (route) {
+                    AudioOutputRoute.SPEAKERPHONE -> android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    AudioOutputRoute.EARPIECE -> android.media.AudioDeviceInfo.TYPE_BUILTIN_EARPIECE
+                    AudioOutputRoute.BLUETOOTH -> android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    AudioOutputRoute.WIRED_HEADSET -> android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET
+                }
+                val deviceInfo = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
+                if (deviceInfo != null) {
+                    am.setCommunicationDevice(deviceInfo)
+                }
+            } else {
+                am.isSpeakerphoneOn = (route == AudioOutputRoute.SPEAKERPHONE)
             }
-            val deviceInfo = am.availableCommunicationDevices.firstOrNull { it.type == targetType }
-            if (deviceInfo != null) {
-                am.setCommunicationDevice(deviceInfo)
-            }
-        } else {
-            am.isSpeakerphoneOn = (route == AudioOutputRoute.SPEAKERPHONE)
+            _activeAudioRoute.value = route
+        }.onFailure { err ->
+            Log.w(TAG, "Fallback audio routing failed (${route.name}): ${err.message}")
         }
-        _activeAudioRoute.value = route
     }
 
     override fun initRenderer(renderer: TextureViewRenderer) {

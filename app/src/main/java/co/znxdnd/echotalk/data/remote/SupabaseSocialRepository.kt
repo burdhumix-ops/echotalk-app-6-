@@ -28,13 +28,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.util.UUID
 
@@ -76,6 +85,9 @@ class SupabaseSocialRepository private constructor() {
     @Volatile
     private var lastRoomCleanupMs: Long = 0L
 
+    @Volatile
+    private var lastDmCleanupMs: Long = 0L
+
     private var presenceChannel: RealtimeChannel? = null
     private var presenceJob: Job? = null
     private var profilesRealtimeChannel: RealtimeChannel? = null
@@ -84,6 +96,19 @@ class SupabaseSocialRepository private constructor() {
     private var roomRealtimeJob: Job? = null
     private var dmRealtimeChannel: RealtimeChannel? = null
     private var dmRealtimeJob: Job? = null
+
+    @Volatile
+    private var observedRoomId: String? = null
+    @Volatile
+    private var roomUpsertCallback: ((ChatMessage) -> Unit)? = null
+    @Volatile
+    private var roomDeleteCallback: ((String) -> Unit)? = null
+    @Volatile
+    private var observedConvId: String? = null
+    @Volatile
+    private var dmUpsertCallback: ((ChatMessage) -> Unit)? = null
+    @Volatile
+    private var dmDeleteCallback: ((String) -> Unit)? = null
 
     fun currentUid(): String? {
         val client = SupabaseClientProvider.getClientOrNull() ?: return null
@@ -114,22 +139,42 @@ class SupabaseSocialRepository private constructor() {
         }
     }
 
-    suspend fun isUsernameAvailable(username: String, currentUserId: String?): Boolean = withContext(Dispatchers.IO) {
-        val client = SupabaseClientProvider.getClientOrNull() ?: return@withContext true
-        try {
-            val clean = username.trim().lowercase()
-            val matches = client.postgrest.from("profiles")
-                .select {
-                    filter { eq("username", clean) }
-                    limit(1)
+    suspend fun checkUsernameAvailability(username: String, currentUserId: String?): Result<Boolean> = withContext(Dispatchers.IO) {
+        val clean = username.removePrefix("@").trim().lowercase()
+        if (clean.length < 3) return@withContext Result.success(false)
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured"))
+        return@withContext try {
+            val rpcResult = runCatching {
+                client.postgrest.rpc(
+                    function = "check_username_available",
+                    parameters = buildJsonObject { put("candidate", clean) }
+                ).decodeAs<Boolean>()
+            }
+            if (rpcResult.isSuccess) {
+                Result.success(rpcResult.getOrThrow())
+            } else {
+                // Fallback when migration 0008 is not yet deployed: escape LIKE wildcards and verify exact lower match
+                val escapedLike = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                val matches = client.postgrest.from("profiles")
+                    .select {
+                        filter { ilike("username", escapedLike) }
+                        limit(10)
+                    }
+                    .decodeList<ProfileDto>()
+                val takenByOther = matches.any {
+                    it.username?.equals(clean, ignoreCase = true) == true && it.id != currentUserId
                 }
-                .decodeList<ProfileDto>()
-            matches.isEmpty() || matches.all { it.id == currentUserId }
+                Result.success(!takenByOther)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Username availability check error: ${e.message}")
-            true
+            Result.failure(e)
         }
     }
+
+    suspend fun isUsernameAvailable(username: String, currentUserId: String?): Boolean =
+        checkUsernameAvailability(username, currentUserId).getOrDefault(true)
 
     suspend fun upsertProfile(user: User, settings: EchoSettings? = null): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
@@ -137,7 +182,7 @@ class SupabaseSocialRepository private constructor() {
         val uid = currentUid()
             ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
         val cleanUsername = user.handle.removePrefix("@").trim().lowercase()
-            .replace(Regex("[^a-z0-9_]"), "")
+            .replace(Regex("[^a-z0-9._]"), "")
             .take(20)
             .takeIf { it.length >= 3 }
 
@@ -156,7 +201,7 @@ class SupabaseSocialRepository private constructor() {
             visibilityPublic = settings?.profileVisibility ?: true,
             showOnlineStatus = settings?.onlineStatus ?: true,
             ghostMode = settings?.ghostMode ?: false,
-            dmPermissions = settings?.dmPermissions ?: "everyone",
+            dmPermissions = SupabaseMappers.dmPermissionsToDb(settings?.dmPermissions),
             isOnline = user.online && !(settings?.ghostMode ?: false),
             audioPreviewTitle = user.audioPreviewTitle,
             profileCompleted = user.profileCompleted,
@@ -235,7 +280,7 @@ class SupabaseSocialRepository private constructor() {
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         val uid = currentUid()
             ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
-        try {
+        ResilienceGuardian.executeSupabaseCall("toggleProfileLike", maxTransientRetries = 1) {
             if (currentlyLiked) {
                 client.postgrest.from("profile_likes").delete {
                     filter {
@@ -243,15 +288,13 @@ class SupabaseSocialRepository private constructor() {
                         eq("liked_id", targetUserId)
                     }
                 }
-                Result.success(false)
+                false
             } else {
                 client.postgrest.from("profile_likes").upsert(
                     ProfileLikeDto(likerId = uid, likedId = targetUserId)
                 )
-                Result.success(true)
+                true
             }
-        } catch (e: Exception) {
-            Result.failure(e)
         }
     }
 
@@ -260,7 +303,7 @@ class SupabaseSocialRepository private constructor() {
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         val uid = currentUid()
             ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
-        try {
+        ResilienceGuardian.executeSupabaseCall("sendOrAcceptFriendship", maxTransientRetries = 1) {
             val (a, b) = if (uid < partnerId) uid to partnerId else partnerId to uid
             val fId = "${a}_$b"
             val existing = client.postgrest.from("friendships")
@@ -271,7 +314,7 @@ class SupabaseSocialRepository private constructor() {
                 .decodeSingleOrNull<FriendshipDto>()
 
             if (existing == null) {
-                client.postgrest.from("friendships").insert(
+                client.postgrest.from("friendships").upsert(
                     FriendshipDto(
                         id = fId,
                         userA = a,
@@ -285,17 +328,68 @@ class SupabaseSocialRepository private constructor() {
                     previewText = "Sent you a connection request",
                     notificationType = "conn_req"
                 )
-                Result.success("pending")
+                "pending"
             } else {
                 client.postgrest.from("friendships").update(
                     buildJsonObject { put("status", "accepted") }
                 ) {
                     filter { eq("id", fId) }
                 }
-                Result.success("accepted")
+                "accepted"
             }
-        } catch (e: Exception) {
-            Result.failure(e)
+        }
+    }
+
+    suspend fun respondToFriendship(partnerId: String, accept: Boolean): Result<String> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        if (!isUuid(partnerId)) return@withContext Result.success(if (accept) "accepted" else "declined")
+        val (a, b) = if (uid < partnerId) uid to partnerId else partnerId to uid
+        val fId = "${a}_$b"
+        val nextStatus = if (accept) "accepted" else "declined"
+        ResilienceGuardian.executeSupabaseCall("respondToFriendship") {
+            val existing = client.postgrest.from("friendships")
+                .select {
+                    filter { eq("id", fId) }
+                    limit(1)
+                }
+                .decodeSingleOrNull<FriendshipDto>()
+            if (existing != null) {
+                client.postgrest.from("friendships").update(
+                    buildJsonObject { put("status", nextStatus) }
+                ) {
+                    filter { eq("id", fId) }
+                }
+            } else if (accept) {
+                client.postgrest.from("friendships").upsert(
+                    FriendshipDto(
+                        id = fId,
+                        userA = a,
+                        userB = b,
+                        requesterId = partnerId,
+                        status = "accepted"
+                    )
+                )
+            }
+            nextStatus
+        }
+    }
+
+    suspend fun fetchBlockedUserIds(): Result<Set<String>> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("fetchBlockedUserIds") {
+            client.postgrest.from("user_blocks")
+                .select {
+                    filter { eq("blocker_id", uid) }
+                }
+                .decodeList<UserBlockDto>()
+                .map { it.blockedId }
+                .toSet()
         }
     }
 
@@ -303,11 +397,10 @@ class SupabaseSocialRepository private constructor() {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         val uid = currentUid() ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
-        try {
+        if (!isUuid(targetId)) return@withContext Result.success(Unit)
+        ResilienceGuardian.executeSupabaseCall("blockUser", maxTransientRetries = 1) {
             client.postgrest.from("user_blocks").upsert(UserBlockDto(blockerId = uid, blockedId = targetId))
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
         }
     }
 
@@ -315,16 +408,67 @@ class SupabaseSocialRepository private constructor() {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         val uid = currentUid() ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
-        try {
+        if (!isUuid(targetId)) return@withContext Result.success(Unit)
+        ResilienceGuardian.executeSupabaseCall("unblockUser", maxTransientRetries = 1) {
             client.postgrest.from("user_blocks").delete {
                 filter {
                     eq("blocker_id", uid)
                     eq("blocked_id", targetId)
                 }
             }
+            Unit
+        }
+    }
+
+    suspend fun deactivateOwnProfile(): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("deactivateOwnProfile", maxTransientRetries = 1) {
+            client.postgrest.rpc(function = "deactivate_own_profile")
+            Unit
+        }
+    }
+
+    suspend fun reactivateOwnProfileIfDeactivated(): Result<Boolean> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.success(false)
+        currentUid() ?: return@withContext Result.success(false)
+        try {
+            val reactivated = client.postgrest.rpc(function = "reactivate_own_profile")
+                .decodeAs<Boolean>()
+            Result.success(reactivated)
+        } catch (e: Exception) {
+            Log.w(TAG, "Reactivate profile RPC check skipped: ${e.message}")
+            Result.success(false)
+        }
+    }
+
+    suspend fun deleteAccountOnServer(): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated. Sign in again to delete your account."))
+        try {
+            val response = client.functions.invoke(function = SupabaseConfig.EDGE_FN_DELETE_ACCOUNT)
+            val bodyText = response.bodyAsText()
+            if (!response.status.isSuccess()) {
+                val errMsg = runCatching {
+                    SupabaseClientProvider.json.parseToJsonElement(bodyText)
+                        .jsonObject["error"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull() ?: "Account deletion failed on server (HTTP ${response.status.value})."
+                return@withContext Result.failure(IllegalStateException(errMsg))
+            }
+            val deleted = runCatching {
+                SupabaseClientProvider.json.parseToJsonElement(bodyText)
+                    .jsonObject["deleted"]?.jsonPrimitive?.booleanOrNull == true
+            }.getOrDefault(false)
+            if (!deleted) {
+                return@withContext Result.failure(IllegalStateException("Server did not confirm account deletion."))
+            }
             Result.success(Unit)
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(Exception(e.message ?: "Could not delete account on server. Please try again.", e))
         }
     }
 
@@ -536,6 +680,35 @@ class SupabaseSocialRepository private constructor() {
         }
     }
 
+    fun reconnectActiveChannels(ghostMode: Boolean, showOnlineStatus: Boolean = true) {
+        if (currentUid() == null) return
+        ensureRealtimePresenceConnected(ghostMode = ghostMode, showOnlineStatus = showOnlineStatus)
+
+        val rId = observedRoomId
+        val rUpsert = roomUpsertCallback
+        val rDelete = roomDeleteCallback
+        if (!rId.isNullOrBlank() && rUpsert != null && rDelete != null &&
+            (roomRealtimeChannel == null || roomRealtimeJob?.isActive != true)
+        ) {
+            observeRoomRealtime(rId, rUpsert, rDelete)
+        }
+
+        val cId = observedConvId
+        val dUpsert = dmUpsertCallback
+        val dDelete = dmDeleteCallback
+        if (!cId.isNullOrBlank() && dUpsert != null && dDelete != null &&
+            (dmRealtimeChannel == null || dmRealtimeJob?.isActive != true)
+        ) {
+            observeDirectConversationRealtime(cId, dUpsert, dDelete)
+        }
+    }
+
+    fun stopAllRealtimeAndReset() {
+        stopGlobalPresence()
+        stopRoomRealtime()
+        stopDirectConversationRealtime()
+    }
+
     suspend fun syncPreferences(settings: EchoSettings): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
@@ -565,6 +738,34 @@ class SupabaseSocialRepository private constructor() {
         }
     }
 
+    suspend fun fetchUserPreferences(): Result<UserPreferencesDto?> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid() ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("fetchUserPreferences") {
+            client.postgrest.from("user_preferences")
+                .select {
+                    filter { eq("user_id", uid) }
+                    limit(1)
+                }
+                .decodeSingleOrNull<UserPreferencesDto>()
+        }
+    }
+
+    suspend fun fetchCurrentProfilePrivacy(): Result<ProfileDto?> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid() ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("fetchCurrentProfilePrivacy") {
+            client.postgrest.from("profiles")
+                .select {
+                    filter { eq("id", uid) }
+                    limit(1)
+                }
+                .decodeSingleOrNull<ProfileDto>()
+        }
+    }
+
     // =========================================================================
     // 3. PUBLIC ROOMS, REALTIME & 24h / 48h LAZY EXPIRATION
     // =========================================================================
@@ -587,10 +788,11 @@ class SupabaseSocialRepository private constructor() {
                             eq("room_id", r.id)
                             gt("expires_at", nowIso)
                         }
-                        order("created_at", Order.ASCENDING)
+                        order("created_at", Order.DESCENDING)
                         limit(SupabaseConfig.ROOM_PAGE_SIZE.toLong())
                     }
                     .decodeList<RoomMessageDto>()
+                    .reversed()
                     .filterNot { SupabaseMappers.isExpired(it.expiresAt, nowMillis) }
                     .map { it.toDomain() }
                 r.toDomain(messages = msgs)
@@ -628,7 +830,7 @@ class SupabaseSocialRepository private constructor() {
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         val uid = currentUid()
             ?: return@withContext Result.failure(IllegalStateException("Sign in required to post in rooms"))
-        try {
+        ResilienceGuardian.executeSupabaseCall("sendRoomMessage", maxTransientRetries = 1) {
             val dto = RoomMessageDto(
                 clientMsgId = clientMsgId,
                 roomId = roomId,
@@ -647,38 +849,32 @@ class SupabaseSocialRepository private constructor() {
                     select()
                 }
                 .decodeSingle<RoomMessageDto>()
-            Result.success(inserted.toDomain())
-        } catch (e: Exception) {
-            Result.failure(e)
+            inserted.toDomain()
         }
     }
 
     suspend fun updateRoomModeration(roomId: String, locked: Boolean? = null, isOpen: Boolean? = null): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
-        try {
+        ResilienceGuardian.executeSupabaseCall("updateRoomModeration", maxTransientRetries = 1) {
             client.postgrest.from("rooms").update(
                 RoomModerationPatchDto(isLocked = locked, isOpen = isOpen)
             ) {
                 filter { eq("id", roomId) }
             }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
         }
     }
 
     suspend fun cleanupRoomMessagesAdmin(roomId: String): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
-        try {
+        ResilienceGuardian.executeSupabaseCall("cleanupRoomMessagesAdmin", maxTransientRetries = 1) {
             client.postgrest.rpc(
                 function = "cleanup_room_messages",
                 parameters = buildJsonObject { put("target_room_id", roomId) }
             )
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
         }
     }
 
@@ -686,7 +882,7 @@ class SupabaseSocialRepository private constructor() {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         if (!isUuid(targetUserId)) return@withContext Result.success(Unit)
-        try {
+        ResilienceGuardian.executeSupabaseCall("adminSetProfileVerification", maxTransientRetries = 1) {
             client.postgrest.rpc(
                 function = "admin_set_profile_verification",
                 parameters = buildJsonObject {
@@ -694,9 +890,48 @@ class SupabaseSocialRepository private constructor() {
                     put("approved", approved)
                 }
             )
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
+        }
+    }
+
+    suspend fun updateRoomMessageReactions(
+        messageId: String,
+        reactions: Map<String, Int>,
+        userReactions: Map<String, List<String>>
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        if (!isUuid(messageId)) return@withContext Result.success(Unit)
+        ResilienceGuardian.executeSupabaseCall("updateRoomMessageReactions", maxTransientRetries = 1) {
+            client.postgrest.from("room_messages").update(
+                RoomMessageReactionsPatchDto(
+                    reactions = reactions,
+                    userReactions = userReactions
+                )
+            ) {
+                filter { eq("id", messageId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun kickUserFromRoom(roomId: String, targetUserId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid() ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        if (!isUuid(targetUserId)) return@withContext Result.success(Unit)
+        ResilienceGuardian.executeSupabaseCall("kickUserFromRoom", maxTransientRetries = 1) {
+            client.postgrest.from("room_kicks").upsert(
+                RoomKickDto(
+                    roomId = roomId,
+                    userId = targetUserId,
+                    kickedBy = uid,
+                    kickedUntil = SupabaseMappers.formatIsoTimestamp(System.currentTimeMillis() + 24 * 3600_000L)
+                )
+            ) {
+                onConflict = "room_id,user_id"
+            }
+            Unit
         }
     }
 
@@ -704,19 +939,20 @@ class SupabaseSocialRepository private constructor() {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         if (!isUuid(messageId)) return@withContext Result.success(Unit)
-        try {
+        ResilienceGuardian.executeSupabaseCall("deleteRoomMessage", maxTransientRetries = 1) {
             client.postgrest.from("room_messages").delete {
                 filter { eq("id", messageId) }
             }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
         }
     }
 
     fun observeRoomRealtime(roomId: String, onMessageUpsert: (ChatMessage) -> Unit, onMessageDelete: (String) -> Unit) {
         val client = SupabaseClientProvider.getClientOrNull() ?: return
         stopRoomRealtime()
+        observedRoomId = roomId
+        roomUpsertCallback = onMessageUpsert
+        roomDeleteCallback = onMessageDelete
         roomRealtimeJob = ioScope.launch {
             try {
                 val ch = client.realtime.channel("room-stream-$roomId")
@@ -766,6 +1002,9 @@ class SupabaseSocialRepository private constructor() {
     }
 
     fun stopRoomRealtime() {
+        observedRoomId = null
+        roomUpsertCallback = null
+        roomDeleteCallback = null
         roomRealtimeJob?.cancel()
         roomRealtimeJob = null
         val ch = roomRealtimeChannel
@@ -782,14 +1021,26 @@ class SupabaseSocialRepository private constructor() {
     suspend fun getOrCreateConversationId(partnerId: String): Result<String> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
-        try {
-            val convId = client.postgrest.rpc(
+        ResilienceGuardian.executeSupabaseCall("getOrCreateConversationId", maxTransientRetries = 1) {
+            client.postgrest.rpc(
                 function = "get_or_create_direct_conversation",
                 parameters = buildJsonObject { put("partner_id", partnerId) }
             ).decodeAs<String>().trim('"')
-            Result.success(convId)
+        }
+    }
+
+    suspend fun maybePruneExpiredDirectMessages() {
+        val now = System.currentTimeMillis()
+        if ((now - lastDmCleanupMs) < SupabaseConfig.ROOM_CLEANUP_MIN_INTERVAL_MS) return
+        val client = SupabaseClientProvider.getClientOrNull() ?: return
+        lastDmCleanupMs = now
+        try {
+            client.postgrest.rpc(
+                function = "prune_expired_direct_messages",
+                parameters = buildJsonObject { put("max_batch", 200) }
+            )
         } catch (e: Exception) {
-            Result.failure(e)
+            Log.w(TAG, "Lazy DM message prune skipped: ${e.message}")
         }
     }
 
@@ -801,11 +1052,15 @@ class SupabaseSocialRepository private constructor() {
         val convResult = getOrCreateConversationId(partnerId)
         val convId = convResult.getOrElse { return@withContext Result.failure(it) }
         val client = SupabaseClientProvider.requireClient()
-        try {
+        maybePruneExpiredDirectMessages()
+        ResilienceGuardian.executeSupabaseCall("fetchDirectMessagesPage", maxTransientRetries = 1) {
+            val nowMs = System.currentTimeMillis()
+            val nowIso = SupabaseMappers.formatIsoTimestamp(nowMs)
             val dtos = client.postgrest.from("direct_messages")
                 .select {
                     filter {
                         eq("conversation_id", convId)
+                        gt("expires_at", nowIso)
                         if (!beforeIso.isNullOrBlank()) {
                             lt("created_at", beforeIso)
                         }
@@ -814,10 +1069,10 @@ class SupabaseSocialRepository private constructor() {
                     limit(limit.toLong())
                 }
                 .decodeList<DirectMessageDto>()
-            val ordered = dtos.reversed().map { it.toDomain() }
-            Result.success(convId to ordered)
-        } catch (e: Exception) {
-            Result.failure(e)
+            val ordered = dtos.reversed()
+                .filterNot { SupabaseMappers.isExpired(it.expiresAt, nowMs) }
+                .map { it.toDomain() }
+            convId to ordered
         }
     }
 
@@ -844,7 +1099,7 @@ class SupabaseSocialRepository private constructor() {
             else -> "text"
         }
 
-        try {
+        return@withContext ResilienceGuardian.executeSupabaseCall("sendDirectMessage", maxTransientRetries = 1) {
             val dto = DirectMessageDto(
                 clientMsgId = clientMsgId,
                 conversationId = convId,
@@ -861,7 +1116,13 @@ class SupabaseSocialRepository private constructor() {
                         gameTitle = it.gameTitle,
                         challenger = it.challenger,
                         opponent = it.opponent,
-                        status = it.status
+                        status = it.status,
+                        challengeId = it.challengeId,
+                        challengeCode = it.challengeCode,
+                        timeControlLabel = it.timeControlLabel,
+                        preferredColor = it.preferredColor,
+                        expiresAtMs = it.expiresAtMs,
+                        kind = it.kind
                     )
                 },
                 stickerPackId = message.stickerPackId,
@@ -890,10 +1151,7 @@ class SupabaseSocialRepository private constructor() {
                 previewText = if (message.isViewOnce) "Sent a view-once photo" else message.text.take(120),
                 notificationType = "dm"
             )
-            Result.success(domainMsg)
-        } catch (e: Exception) {
-            Log.w(TAG, "sendDirectMessage error: ${e.message}")
-            Result.failure(e)
+            domainMsg
         }
     }
 
@@ -901,15 +1159,13 @@ class SupabaseSocialRepository private constructor() {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         if (!isUuid(messageId)) return@withContext Result.success(Unit)
-        try {
+        ResilienceGuardian.executeSupabaseCall("unsendDirectMessage", maxTransientRetries = 1) {
             client.postgrest.from("direct_messages").update(
                 buildJsonObject { put("unsent_at", SupabaseMappers.formatIsoTimestamp()) }
             ) {
                 filter { eq("id", messageId) }
             }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
         }
     }
 
@@ -917,7 +1173,7 @@ class SupabaseSocialRepository private constructor() {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         if (!isUuid(messageId)) return@withContext Result.success(Unit)
-        try {
+        ResilienceGuardian.executeSupabaseCall("editDirectMessage", maxTransientRetries = 1) {
             client.postgrest.from("direct_messages").update(
                 buildJsonObject {
                     put("content", newText)
@@ -926,9 +1182,108 @@ class SupabaseSocialRepository private constructor() {
             ) {
                 filter { eq("id", messageId) }
             }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
+        }
+    }
+
+    suspend fun markDirectMessageViewed(messageId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        if (!isUuid(messageId)) return@withContext Result.success(Unit)
+        ResilienceGuardian.executeSupabaseCall("markDirectMessageViewed", maxTransientRetries = 1) {
+            client.postgrest.from("direct_messages").update(
+                buildJsonObject { put("viewed", true) }
+            ) {
+                filter { eq("id", messageId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun updateDirectMessageReactions(
+        messageId: String,
+        reactions: Map<String, Int>
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        if (!isUuid(messageId)) return@withContext Result.success(Unit)
+        ResilienceGuardian.executeSupabaseCall("updateDirectMessageReactions", maxTransientRetries = 1) {
+            client.postgrest.from("direct_messages").update(
+                DirectMessageReactionsPatchDto(reactions = reactions)
+            ) {
+                filter { eq("id", messageId) }
+            }
+            Unit
+        }
+    }
+
+    suspend fun fetchConversationFlags(): Result<Pair<Set<String>, Set<String>>> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("fetchConversationFlags", maxTransientRetries = 1) {
+            val participantRows = client.postgrest.from("conversation_participants")
+                .select {
+                    filter { eq("user_id", uid) }
+                }
+                .decodeList<ConversationParticipantDto>()
+
+            val flaggedRows = participantRows.filter { it.pinned || it.archived }
+            if (flaggedRows.isEmpty()) {
+                return@executeSupabaseCall emptySet<String>() to emptySet<String>()
+            }
+
+            val flaggedConvIds = flaggedRows.map { it.conversationId }.distinct()
+            val conversations = client.postgrest.from("direct_conversations")
+                .select {
+                    filter {
+                        isIn("id", flaggedConvIds)
+                    }
+                }
+                .decodeList<DirectConversationDto>()
+            val convToPartner = conversations.mapNotNull { conv ->
+                val parts = conv.canonicalKey.split("_")
+                val partner = parts.firstOrNull { it != uid && it.isNotBlank() }
+                if (partner != null) conv.id to partner else null
+            }.toMap()
+
+            val pinned = mutableSetOf<String>()
+            val archived = mutableSetOf<String>()
+            flaggedRows.forEach { row ->
+                val partnerId = convToPartner[row.conversationId] ?: return@forEach
+                if (row.pinned) pinned.add(partnerId)
+                if (row.archived) archived.add(partnerId)
+            }
+            pinned.toSet() to archived.toSet()
+        }
+    }
+
+    suspend fun updateConversationFlags(
+        partnerId: String,
+        pinned: Boolean? = null,
+        archived: Boolean? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        if (pinned == null && archived == null) return@withContext Result.success(Unit)
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        if (!isUuid(partnerId)) return@withContext Result.success(Unit)
+        val convId = getOrCreateConversationId(partnerId)
+            .getOrElse { return@withContext Result.failure(it) }
+        ResilienceGuardian.executeSupabaseCall("updateConversationFlags", maxTransientRetries = 1) {
+            val patch = buildJsonObject {
+                if (pinned != null) put("pinned", pinned)
+                if (archived != null) put("archived", archived)
+            }
+            client.postgrest.from("conversation_participants").update(patch) {
+                filter {
+                    eq("conversation_id", convId)
+                    eq("user_id", uid)
+                }
+            }
+            Unit
         }
     }
 
@@ -939,6 +1294,9 @@ class SupabaseSocialRepository private constructor() {
     ) {
         val client = SupabaseClientProvider.getClientOrNull() ?: return
         stopDirectConversationRealtime()
+        observedConvId = conversationId
+        dmUpsertCallback = onMessageUpsert
+        dmDeleteCallback = onMessageUnsentOrDeleted
         dmRealtimeJob = ioScope.launch {
             try {
                 val ch = client.realtime.channel("dm-conv-$conversationId")
@@ -956,7 +1314,7 @@ class SupabaseSocialRepository private constructor() {
                                         DirectMessageDto.serializer(),
                                         action.record.toString()
                                     )
-                                    if (dto.unsentAt == null) {
+                                    if (dto.unsentAt == null && !SupabaseMappers.isExpired(dto.expiresAt)) {
                                         onMessageUpsert(dto.toDomain())
                                     }
                                 }
@@ -967,9 +1325,9 @@ class SupabaseSocialRepository private constructor() {
                                         DirectMessageDto.serializer(),
                                         action.record.toString()
                                     )
-                                    if (dto.unsentAt != null && dto.id != null) {
+                                    if ((dto.unsentAt != null || SupabaseMappers.isExpired(dto.expiresAt)) && dto.id != null) {
                                         onMessageUnsentOrDeleted(dto.id)
-                                    } else {
+                                    } else if (!SupabaseMappers.isExpired(dto.expiresAt)) {
                                         onMessageUpsert(dto.toDomain())
                                     }
                                 }
@@ -992,6 +1350,9 @@ class SupabaseSocialRepository private constructor() {
     }
 
     fun stopDirectConversationRealtime() {
+        observedConvId = null
+        dmUpsertCallback = null
+        dmDeleteCallback = null
         dmRealtimeJob?.cancel()
         dmRealtimeJob = null
         val ch = dmRealtimeChannel
@@ -1053,6 +1414,25 @@ class SupabaseSocialRepository private constructor() {
         }
     }
 
+    suspend fun unregisterDeviceToken(fcmToken: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull() ?: return@withContext Result.success(Unit)
+        val uid = currentUid() ?: return@withContext Result.success(Unit)
+        return@withContext try {
+            client.postgrest.from("device_tokens").delete {
+                filter {
+                    eq("user_id", uid)
+                    if (!fcmToken.isNullOrBlank()) {
+                        eq("token", fcmToken.trim())
+                    }
+                }
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Log.w(TAG, "Unregister device token warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
     suspend fun dispatchPushNotification(
         recipientId: String,
         previewText: String,
@@ -1091,10 +1471,16 @@ class SupabaseSocialRepository private constructor() {
     // 7. ARCADE MULTIPLAYER SESSIONS
     // =========================================================================
 
-    suspend fun upsertArcadeSession(gameState: ArcadeGameState, challengerId: String?, opponentId: String?): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun upsertArcadeSession(
+        gameState: ArcadeGameState,
+        challengerId: String? = null,
+        opponentId: String? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
-        try {
+        currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("upsertArcadeSession", maxTransientRetries = 1) {
             val dto = ArcadeSessionDto(
                 id = gameState.gameId,
                 gameType = gameState.gameType.ifBlank { "chess" },
@@ -1107,12 +1493,82 @@ class SupabaseSocialRepository private constructor() {
                 capturedWhite = gameState.capturedWhite,
                 capturedBlack = gameState.capturedBlack,
                 lastMoveDescription = gameState.lastMoveDescription,
-                winner = gameState.winner
+                winner = gameState.winner,
+                currentFen = gameState.currentFen,
+                moveHistory = gameState.moveHistory,
+                whiteTimeMs = gameState.whiteTimeMs,
+                blackTimeMs = gameState.blackTimeMs,
+                lastMoveFromRow = gameState.lastMoveFromRow,
+                lastMoveFromCol = gameState.lastMoveFromCol,
+                lastMoveToRow = gameState.lastMoveToRow,
+                lastMoveToCol = gameState.lastMoveToCol
             )
             client.postgrest.from("arcade_sessions").upsert(dto)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
+        }
+    }
+
+    suspend fun fetchArcadeSession(gameId: String): Result<ArcadeGameState?> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        if (currentUid() == null) return@withContext Result.success(null)
+        ResilienceGuardian.executeSupabaseCall("fetchArcadeSession", maxTransientRetries = 1) {
+            client.postgrest.from("arcade_sessions")
+                .select {
+                    filter { eq("id", gameId) }
+                    limit(1)
+                }
+                .decodeSingleOrNull<ArcadeSessionDto>()
+                ?.toDomain()
+        }
+    }
+
+    fun observeArcadeSessionRealtime(gameId: String): Flow<ArcadeGameState?> = callbackFlow {
+        val client = SupabaseClientProvider.getClientOrNull()
+        if (client == null || gameId.isBlank() || currentUid() == null) {
+            trySend(null)
+            awaitClose { }
+            return@callbackFlow
+        }
+
+        // Emit initial persisted snapshot
+        val initial = fetchArcadeSession(gameId).getOrNull()
+        if (initial != null) {
+            trySend(initial)
+        }
+
+        val ch = client.realtime.channel("arcade-session-$gameId")
+        val collectorJob = launch {
+            try {
+                val flow = ch.postgresChangeFlow<PostgresAction>(schema = "public") {
+                    table = "arcade_sessions"
+                    filter("id", FilterOperator.EQ, gameId)
+                }
+                launch {
+                    flow.collect { action ->
+                        val record = when (action) {
+                            is PostgresAction.Insert -> action.record
+                            is PostgresAction.Update -> action.record
+                            else -> null
+                        } ?: return@collect
+                        runCatching {
+                            val dto = SupabaseClientProvider.json.decodeFromString(
+                                ArcadeSessionDto.serializer(),
+                                record.toString()
+                            )
+                            trySend(dto.toDomain())
+                        }
+                    }
+                }
+                ch.subscribe()
+            } catch (e: Exception) {
+                Log.w(TAG, "Arcade session realtime warning: ${e.message}")
+            }
+        }
+
+        awaitClose {
+            collectorJob.cancel()
+            ioScope.launch { runCatching { ch.unsubscribe() } }
         }
     }
 

@@ -44,6 +44,13 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import co.znxdnd.echotalk.calling.CallType
 import co.znxdnd.echotalk.calling.IncomingCallInvite
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.getCountryFlag
 
@@ -58,6 +65,7 @@ fun IncomingCallOverlay(
     val haptic = remember(context) { EchoHapticManager.getInstance(context) }
     val caller = invite.caller
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Dialog(
         onDismissRequest = onReject,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -66,29 +74,37 @@ fun IncomingCallOverlay(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("incoming_call_overlay"),
-            color = Color(0xFF020617)
+            color = if (isAuroraPulse) Color.Transparent else Color(0xFF020617)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0xFF0F172A),
-                                Color(0xFF020617)
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (isAuroraPulse) {
+                    AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (isAuroraPulse) Modifier
+                            else Modifier.background(
+                                Brush.verticalGradient(
+                                    listOf(
+                                        Color(0xFF0F172A),
+                                        Color(0xFF020617)
+                                    )
+                                )
                             )
                         )
-                    )
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(28.dp)
-            ) {
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(28.dp)
+                ) {
                 // Top Call Type Pill
                 Surface(
                     modifier = Modifier.align(Alignment.TopCenter),
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0x336366F1),
-                    border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.5f))
+                    color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color(0x336366F1),
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN)
+                    else BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.5f))
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -98,14 +114,14 @@ fun IncomingCallOverlay(
                         Icon(
                             imageVector = if (invite.callType == CallType.VIDEO) Icons.Default.Videocam else Icons.Default.Call,
                             contentDescription = null,
-                            tint = Color(0xFF818CF8),
+                            tint = if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF818CF8),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = "Incoming ${invite.callType.label}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
                         )
                     }
                 }
@@ -159,7 +175,7 @@ fun IncomingCallOverlay(
                     Text(
                         text = "${caller.handle} • ${getCountryFlag(caller.countryCode)}",
                         fontSize = 13.sp,
-                        color = Color(0xFF94A3B8)
+                        color = if (isAuroraPulse) Color.White.copy(alpha = 0.9f) else Color(0xFF94A3B8)
                     )
                 }
 
@@ -194,7 +210,12 @@ fun IncomingCallOverlay(
                                 modifier = Modifier.size(28.dp)
                             )
                         }
-                        Text("Decline", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFDA4AF))
+                        Text(
+                            "Decline",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isAuroraPulse) Color.White else Color(0xFFFDA4AF)
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(1.dp))
@@ -221,9 +242,15 @@ fun IncomingCallOverlay(
                                 modifier = Modifier.size(28.dp)
                             )
                         }
-                        Text("Accept", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6EE7B7))
+                        Text(
+                            "Accept",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isAuroraPulse) Color.White else Color(0xFF6EE7B7)
+                        )
                     }
                 }
+            }
             }
         }
     }

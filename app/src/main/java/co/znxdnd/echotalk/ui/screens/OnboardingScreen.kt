@@ -32,6 +32,7 @@ import coil.compose.AsyncImage
 import co.znxdnd.echotalk.auth.OnboardingStep
 import co.znxdnd.echotalk.ui.components.AdaptiveContainer
 import co.znxdnd.echotalk.ui.components.tactilePress
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 
 @Composable
 fun OnboardingScreen(
@@ -45,7 +46,7 @@ fun OnboardingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .echoScreenBackground()
                 .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
             // Header: Step Progress & Skip button

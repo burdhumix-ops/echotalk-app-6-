@@ -4,14 +4,18 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import co.znxdnd.echotalk.BuildConfig
 import co.znxdnd.echotalk.auth.OnboardingManager
 import co.znxdnd.echotalk.auth.OnboardingStep
+import co.znxdnd.echotalk.auth.UsernameValidator
 import co.znxdnd.echotalk.data.remote.SupabaseAuthService
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +48,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
 
     private val onboardingManager = OnboardingManager.getInstance(application)
     private val repository = EchoTalkRepository.getInstance()
+    private var availabilityJob: Job? = null
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
     val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
@@ -56,7 +61,23 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 "user_default"
             }
         val currentStep = onboardingManager.currentStep.value
-        _uiState.value = _uiState.value.copy(userId = uid, currentStep = currentStep)
+        val existingUser = repository.currentUser.value
+        val seededHandle = UsernameValidator.normalize(existingUser.handle)
+            .takeIf { UsernameValidator.isValid(it) }
+            .orEmpty()
+        val seededAvatar = existingUser.avatarUrl.takeIf { it.isNotBlank() }
+            ?: _uiState.value.avatarUrl
+        val seededName = existingUser.name.takeIf { it.isNotBlank() && it != "EchoTalker" }
+            .orEmpty()
+        _uiState.value = _uiState.value.copy(
+            userId = uid,
+            currentStep = currentStep,
+            username = seededHandle,
+            isUsernameValid = UsernameValidator.isValid(seededHandle),
+            isUsernameAvailable = if (seededHandle.isNotBlank()) true else null,
+            displayName = seededName,
+            avatarUrl = seededAvatar
+        )
     }
 
     fun setStep(step: OnboardingStep) {
@@ -83,44 +104,56 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun updateUsername(input: String) {
-        val cleaned = input.trim().lowercase()
-        val regex = Regex("^[a-zA-Z0-9_]{3,20}$")
-        val isValid = regex.matches(cleaned)
+        val cleaned = UsernameValidator.normalize(input)
+        val validationError = if (cleaned.isEmpty()) null else UsernameValidator.validationErrorOrNull(cleaned)
+        val isValid = UsernameValidator.isValid(cleaned)
         _uiState.value = _uiState.value.copy(
             username = cleaned,
             isUsernameValid = isValid,
             isUsernameAvailable = null,
-            usernameError = if (cleaned.isNotEmpty() && !isValid) {
-                "3-20 chars: letters, numbers and underscores only"
-            } else null
+            usernameError = validationError
         )
 
+        availabilityJob?.cancel()
         if (isValid) {
             checkUsernameAvailability(cleaned)
         }
     }
 
     fun checkUsernameAvailability(username: String) {
-        viewModelScope.launch {
+        availabilityJob?.cancel()
+        availabilityJob = viewModelScope.launch {
+            delay(400L)
             _uiState.value = _uiState.value.copy(isCheckingAvailability = true)
-            val isAvailable = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 try {
                     if (SupabaseConfig.isConfigured) {
                         SupabaseSocialRepository.getInstance()
-                            .isUsernameAvailable(username, _uiState.value.userId)
+                            .checkUsernameAvailability(username, _uiState.value.userId)
                     } else {
-                        true
+                        Result.success(true)
                     }
                 } catch (e: Exception) {
                     Log.w("OnboardingViewModel", "Availability check fallback: ${e.message}")
-                    true
+                    Result.failure(e)
                 }
             }
 
-            _uiState.value = _uiState.value.copy(
-                isCheckingAvailability = false,
-                isUsernameAvailable = isAvailable,
-                usernameError = if (isAvailable) null else "Username already taken"
+            result.fold(
+                onSuccess = { isAvailable ->
+                    _uiState.value = _uiState.value.copy(
+                        isCheckingAvailability = false,
+                        isUsernameAvailable = isAvailable,
+                        usernameError = if (isAvailable) null else "Username already taken"
+                    )
+                },
+                onFailure = {
+                    _uiState.value = _uiState.value.copy(
+                        isCheckingAvailability = false,
+                        isUsernameAvailable = null,
+                        usernameError = null
+                    )
+                }
             )
         }
     }
@@ -211,6 +244,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun emergencyEnter(onComplete: () -> Unit) {
+        if (!BuildConfig.DEBUG) return
         onboardingManager.emergencyEnterApp(_uiState.value.userId)
         onComplete()
     }

@@ -10,6 +10,7 @@ import android.os.VibratorManager
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.annotation.RequiresApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
@@ -297,6 +298,7 @@ class EchoHapticManager private constructor(context: Context? = null) {
             try {
                 if (!vib.hasVibrator()) return false
                 val ids = primitives.map { it.first }.toIntArray()
+                @Suppress("WrongConstant")
                 if (vib.areAllPrimitivesSupported(*ids)) {
                     val composition = VibrationEffect.startComposition()
                     primitives.forEach { (id, scale) ->
@@ -316,20 +318,18 @@ class EchoHapticManager private constructor(context: Context? = null) {
     /**
      * Predefined Pixel-style effect execution when supported by Android Q+, with fallback.
      */
-    private fun vibratePredefined(effectId: Int, fallbackTimings: LongArray, fallbackAmps: IntArray) {
+    @RequiresApi(Build.VERSION_CODES.Q)
+    private fun vibratePredefinedQ(effectId: Int, fallbackTimings: LongArray, fallbackAmps: IntArray) {
         if (!isVibrationEnabled) return
         val vib = vibrator ?: return
 
         try {
             if (!vib.hasVibrator()) return
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                try {
-                    vibrateWithTouchAttributes(vib, VibrationEffect.createPredefined(effectId))
-                    return
-                } catch (_: Throwable) {
-                    // Predefined effect not mapped on device motor, fallback to custom waveform
-                }
+            try {
+                vibrateWithTouchAttributes(vib, VibrationEffect.createPredefined(effectId))
+                return
+            } catch (_: Throwable) {
+                // Predefined effect not mapped on device motor, fallback to custom waveform
             }
             vibratePattern(fallbackTimings, fallbackAmps)
         } catch (e: Throwable) {
@@ -374,6 +374,7 @@ class EchoHapticManager private constructor(context: Context? = null) {
     /**
      * Dispatches vibration on the lowest latency Touch channel.
      */
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun vibrateWithTouchAttributes(vib: Vibrator, effect: VibrationEffect) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -381,17 +382,19 @@ class EchoHapticManager private constructor(context: Context? = null) {
                     .setUsage(VibrationAttributes.USAGE_TOUCH)
                     .build()
                 vib.vibrate(effect, attrs)
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            } else {
                 val audioAttrs = AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
                     .build()
                 vib.vibrate(effect, audioAttrs)
-            } else {
-                vib.vibrate(effect)
             }
         } catch (_: Throwable) {
-            try { vib.vibrate(effect) } catch (_: Throwable) {}
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(effect)
+                }
+            } catch (_: Throwable) {}
         }
     }
 
@@ -412,7 +415,11 @@ class EchoHapticManager private constructor(context: Context? = null) {
                 return
             }
         }
-        vibratePredefined(VibrationEffect.EFFECT_CLICK, TIMINGS_PIXEL_CLICK, AMPLITUDES_PIXEL_CLICK)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vibratePredefinedQ(VibrationEffect.EFFECT_CLICK, TIMINGS_PIXEL_CLICK, AMPLITUDES_PIXEL_CLICK)
+        } else {
+            vibratePattern(TIMINGS_PIXEL_CLICK, AMPLITUDES_PIXEL_CLICK)
+        }
     }
 
     /**
@@ -427,7 +434,11 @@ class EchoHapticManager private constructor(context: Context? = null) {
                 return
             }
         }
-        vibratePredefined(VibrationEffect.EFFECT_TICK, TIMINGS_PIXEL_TICK, AMPLITUDES_PIXEL_TICK)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vibratePredefinedQ(VibrationEffect.EFFECT_TICK, TIMINGS_PIXEL_TICK, AMPLITUDES_PIXEL_TICK)
+        } else {
+            vibratePattern(TIMINGS_PIXEL_TICK, AMPLITUDES_PIXEL_TICK)
+        }
     }
 
     /**
@@ -464,7 +475,11 @@ class EchoHapticManager private constructor(context: Context? = null) {
                 return
             }
         }
-        vibratePredefined(VibrationEffect.EFFECT_HEAVY_CLICK, TIMINGS_PIXEL_HEAVY, AMPLITUDES_PIXEL_HEAVY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vibratePredefinedQ(VibrationEffect.EFFECT_HEAVY_CLICK, TIMINGS_PIXEL_HEAVY, AMPLITUDES_PIXEL_HEAVY)
+        } else {
+            vibratePattern(TIMINGS_PIXEL_HEAVY, AMPLITUDES_PIXEL_HEAVY)
+        }
     }
 
     /**
@@ -482,7 +497,11 @@ class EchoHapticManager private constructor(context: Context? = null) {
                 return
             }
         }
-        vibratePredefined(VibrationEffect.EFFECT_DOUBLE_CLICK, TIMINGS_PIXEL_DOUBLE, AMPLITUDES_PIXEL_DOUBLE)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vibratePredefinedQ(VibrationEffect.EFFECT_DOUBLE_CLICK, TIMINGS_PIXEL_DOUBLE, AMPLITUDES_PIXEL_DOUBLE)
+        } else {
+            vibratePattern(TIMINGS_PIXEL_DOUBLE, AMPLITUDES_PIXEL_DOUBLE)
+        }
     }
 
     /**

@@ -42,6 +42,14 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import co.znxdnd.echotalk.image.ProImageEngine
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -199,95 +207,105 @@ fun DoodleCanvasDialog(
     val redoPaths = remember { mutableStateListOf<DoodlePath>() }
     var currentPoints by remember { mutableStateOf<List<Offset>>(emptyList()) }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+    val studioTitleColor = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+    val studioSubtitleColor = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.62f)
+    val mutedIconColor = if (isAuroraPulse) AuroraPulseInkSecondary.copy(alpha = 0.45f) else Color.Gray
+
     Dialog(
         onDismissRequest = { if (!isExporting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(12.dp),
-            shape = RoundedCornerShape(26.dp),
-            color = Color(0xFF090D16),
-            tonalElevation = 8.dp
-        ) {
-            Column(
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (isAuroraPulse) {
+                AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+            }
+            Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(12.dp),
+                shape = RoundedCornerShape(26.dp),
+                color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xFF090D16),
+                border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG) else null,
+                tonalElevation = if (isAuroraPulse) 0.dp else 8.dp
             ) {
-                // Header + Undo / Redo / Clear
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pro Sketch Studio",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "Artwork for $recipientName",
-                            fontSize = 11.sp,
-                            color = Color.White.copy(alpha = 0.62f)
-                        )
-                    }
+                    // Header + Undo / Redo / Clear
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pro Sketch Studio",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = studioTitleColor
+                            )
+                            Text(
+                                text = "Artwork for $recipientName",
+                                fontSize = 11.sp,
+                                color = studioSubtitleColor
+                            )
+                        }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = {
-                                if (paths.isNotEmpty()) {
-                                    haptic.performPixelTick(view)
-                                    redoPaths.add(paths.removeAt(paths.size - 1))
-                                }
-                            },
-                            enabled = paths.isNotEmpty(),
-                            modifier = Modifier.testTag("doodle_undo_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Undo,
-                                contentDescription = "Undo",
-                                tint = if (paths.isNotEmpty()) Color.White else Color.Gray
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                if (redoPaths.isNotEmpty()) {
-                                    haptic.performPixelTick(view)
-                                    paths.add(redoPaths.removeAt(redoPaths.size - 1))
-                                }
-                            },
-                            enabled = redoPaths.isNotEmpty(),
-                            modifier = Modifier.testTag("doodle_redo_button")
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.Redo,
-                                contentDescription = "Redo",
-                                tint = if (redoPaths.isNotEmpty()) Color.White else Color.Gray
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                haptic.performTelegramMediaDelete(view)
-                                paths.clear()
-                                redoPaths.clear()
-                            },
-                            modifier = Modifier.testTag("doodle_clear_button")
-                        ) {
-                            Icon(Icons.Default.Delete, contentDescription = "Clear", tint = Color(0xFFFB7185))
-                        }
-                        IconButton(
-                            onClick = { if (!isExporting) onDismiss() },
-                            modifier = Modifier.testTag("doodle_close_button")
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    if (paths.isNotEmpty()) {
+                                        haptic.performPixelTick(view)
+                                        redoPaths.add(paths.removeAt(paths.size - 1))
+                                    }
+                                },
+                                enabled = paths.isNotEmpty(),
+                                modifier = Modifier.testTag("doodle_undo_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = "Undo",
+                                    tint = if (paths.isNotEmpty()) studioTitleColor else mutedIconColor
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (redoPaths.isNotEmpty()) {
+                                        haptic.performPixelTick(view)
+                                        paths.add(redoPaths.removeAt(redoPaths.size - 1))
+                                    }
+                                },
+                                enabled = redoPaths.isNotEmpty(),
+                                modifier = Modifier.testTag("doodle_redo_button")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.Redo,
+                                    contentDescription = "Redo",
+                                    tint = if (redoPaths.isNotEmpty()) studioTitleColor else mutedIconColor
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    haptic.performTelegramMediaDelete(view)
+                                    paths.clear()
+                                    redoPaths.clear()
+                                },
+                                modifier = Modifier.testTag("doodle_clear_button")
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Clear", tint = Color(0xFFE11D48))
+                            }
+                            IconButton(
+                                onClick = { if (!isExporting) onDismiss() },
+                                modifier = Modifier.testTag("doodle_close_button")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Close", tint = studioTitleColor)
+                            }
                         }
                     }
-                }
 
                 // Brush Modes Row
                 Row(
@@ -298,7 +316,8 @@ fun DoodleCanvasDialog(
                         val selected = activeBrush == style
                         val bgColor = when {
                             selected && style == DoodleBrushStyle.ERASER -> Color(0xFFFB7185)
-                            selected -> Color(0xFF38BDF8)
+                            selected -> if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF38BDF8)
+                            isAuroraPulse -> auroraGlassColor(AuroraGlassTint.CYAN)
                             else -> Color.White.copy(alpha = 0.08f)
                         }
                         Surface(
@@ -312,7 +331,9 @@ fun DoodleCanvasDialog(
                                 .testTag("doodle_brush_${style.name.lowercase()}"),
                             shape = RoundedCornerShape(10.dp),
                             color = bgColor,
-                            border = if (selected) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                            border = if (selected) null
+                            else if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.CYAN)
+                            else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
@@ -322,7 +343,7 @@ fun DoodleCanvasDialog(
                                     text = style.label,
                                     fontSize = 11.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.Black else Color.White,
+                                    color = if (selected) (if (isAuroraPulse) Color.White else Color.Black) else studioTitleColor,
                                     maxLines = 1
                                 )
                             }
@@ -339,7 +360,7 @@ fun DoodleCanvasDialog(
                     Text(
                         text = "Canvas:",
                         fontSize = 10.sp,
-                        color = Color.White.copy(alpha = 0.65f),
+                        color = studioSubtitleColor,
                         fontWeight = FontWeight.Medium
                     )
                     DoodleBackdrop.entries.forEach { bg ->
@@ -354,8 +375,12 @@ fun DoodleCanvasDialog(
                                 }
                                 .testTag("doodle_bg_${bg.name.lowercase()}"),
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) Color(0xFF6366F1) else Color.White.copy(alpha = 0.08f),
-                            border = if (selected) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
+                            color = if (selected) (if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF6366F1))
+                            else if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE)
+                            else Color.White.copy(alpha = 0.08f),
+                            border = if (selected) null
+                            else if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.BLUE)
+                            else BorderStroke(1.dp, Color.White.copy(alpha = 0.12f))
                         ) {
                             Box(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
@@ -365,7 +390,7 @@ fun DoodleCanvasDialog(
                                     text = bg.label,
                                     fontSize = 10.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.8f),
+                                    color = if (selected) Color.White else studioTitleColor,
                                     maxLines = 1
                                 )
                             }
@@ -560,8 +585,15 @@ fun DoodleCanvasDialog(
                             }
                             .testTag("doodle_view_once_toggle"),
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isViewOnce) Color(0x33FBBF24) else Color.White.copy(alpha = 0.08f),
-                        border = BorderStroke(1.dp, if (isViewOnce) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.16f))
+                        color = if (isViewOnce) Color(0x33FBBF24)
+                        else if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET)
+                        else Color.White.copy(alpha = 0.08f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isViewOnce) Color(0xFFFBBF24)
+                            else if (isAuroraPulse) AuroraPulseInkPrimary.copy(alpha = 0.16f)
+                            else Color.White.copy(alpha = 0.16f)
+                        )
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -573,7 +605,8 @@ fun DoodleCanvasDialog(
                                 text = if (isViewOnce) "View-Once: ON" else "View-Once: OFF",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isViewOnce) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f)
+                                color = if (isViewOnce) (if (isAuroraPulse) Color(0xFF92400E) else Color(0xFFFBBF24))
+                                else studioTitleColor
                             )
                         }
                     }
@@ -615,6 +648,7 @@ fun DoodleCanvasDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

@@ -370,6 +370,7 @@ fun DestructiveConfirmationDialog(
     onDismiss: () -> Unit
 ) {
     val semanticColors = ThemeManager.semanticColors
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -378,8 +379,11 @@ fun DestructiveConfirmationDialog(
                 .clip(RoundedCornerShape(22.dp))
                 .border(1.dp, semanticColors.redDestructive.copy(alpha = 0.35f), RoundedCornerShape(22.dp)),
             shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
+            color = co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor(
+                co.znxdnd.echotalk.ui.theme.AuroraGlassTint.DIALOG,
+                MaterialTheme.colorScheme.surface
+            ),
+            tonalElevation = if (isAuroraPulse) 0.dp else 6.dp
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
@@ -515,6 +519,7 @@ fun EchoConfirmationSnackbarHost(
     hostState: SnackbarHostState,
     modifier: Modifier = Modifier
 ) {
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     SnackbarHost(
         hostState = hostState,
         modifier = modifier
@@ -522,9 +527,12 @@ fun EchoConfirmationSnackbarHost(
         Snackbar(
             snackbarData = data,
             shape = RoundedCornerShape(14.dp),
-            containerColor = MaterialTheme.colorScheme.inverseSurface,
-            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            actionColor = MaterialTheme.colorScheme.inversePrimary
+            containerColor = co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor(
+                co.znxdnd.echotalk.ui.theme.AuroraGlassTint.DIALOG,
+                MaterialTheme.colorScheme.inverseSurface
+            ),
+            contentColor = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary else MaterialTheme.colorScheme.inverseOnSurface,
+            actionColor = if (isAuroraPulse) co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue else MaterialTheme.colorScheme.inversePrimary
         )
     }
 }
@@ -587,9 +595,12 @@ fun JumpToLatestButton(
         Surface(
             onClick = onClick,
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor(
+                co.znxdnd.echotalk.ui.theme.AuroraGlassTint.CYAN,
+                MaterialTheme.colorScheme.surface
+            ),
             contentColor = MaterialTheme.colorScheme.primary,
-            tonalElevation = 6.dp,
+            tonalElevation = if (ThemeManager.colors.isAuroraPulse) 0.dp else 6.dp,
             shadowElevation = 4.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
             modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)

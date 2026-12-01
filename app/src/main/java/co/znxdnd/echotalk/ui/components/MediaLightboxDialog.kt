@@ -40,6 +40,14 @@ import coil.compose.SubcomposeAsyncImage
 import co.znxdnd.echotalk.R
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.image.ProImageEngine
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import kotlinx.coroutines.launch
 import java.io.File
@@ -83,15 +91,19 @@ fun MediaLightboxDialog(
     val hasDisplayableUrl = !mediaUrl.isNullOrBlank() &&
         (mediaUrl.startsWith("/") || mediaUrl.startsWith("http") || mediaUrl.startsWith("content://") || mediaUrl.startsWith("file://"))
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = Color(0xF7030712)
+            color = if (isAuroraPulse) Color.Transparent else Color(0xF7030712)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                if (isAuroraPulse) {
+                    AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+                }
                 // Zoomable Media Viewport
                 Box(
                     modifier = Modifier
@@ -157,41 +169,63 @@ fun MediaLightboxDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .statusBarsPadding()
                         .align(Alignment.TopCenter)
                         .padding(horizontal = 16.dp, vertical = 16.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = message.sender,
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "${message.timestamp} • Pinch or double-tap to zoom (${String.format(Locale.US, "%.1fx", scale)})",
-                            color = Color.White.copy(alpha = 0.65f),
-                            fontSize = 11.sp
-                        )
-                    }
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("media_lightbox_close")
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color.Transparent,
+                        border = if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.DIALOG) else null
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Close Viewer", tint = Color.White)
+                        Column(
+                            modifier = if (isAuroraPulse) Modifier.padding(horizontal = 12.dp, vertical = 6.dp) else Modifier
+                        ) {
+                            Text(
+                                text = message.sender,
+                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${message.timestamp} • Pinch or double-tap to zoom (${String.format(Locale.US, "%.1fx", scale)})",
+                                color = if (isAuroraPulse) AuroraPulseInkSecondary else Color.White.copy(alpha = 0.65f),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = androidx.compose.foundation.shape.CircleShape,
+                        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color.Transparent
+                    ) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("media_lightbox_close")
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Close Viewer",
+                                tint = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+                            )
+                        }
                     }
                 }
 
                 // Bottom Studio Actions Dock
+                val dockTextColor = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+                val dockOutlineColor = if (isAuroraPulse) AuroraPulseRoyalBlue.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.2f)
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 16.dp, vertical = 18.dp),
                     shape = RoundedCornerShape(20.dp),
-                    color = Color(0xFF0F172A),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xFF0F172A),
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+                    else BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -207,18 +241,18 @@ fun MediaLightboxDialog(
                                     scale = if (scale > 1.2f) 1f else 2f
                                     if (scale == 1f) offset = Offset.Zero
                                 },
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                                border = BorderStroke(1.dp, dockOutlineColor),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                             ) {
                                 Icon(
                                     imageVector = if (scale > 1.2f) Icons.Default.ZoomOutMap else Icons.Default.ZoomIn,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = dockTextColor,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
-                                Text(if (scale > 1.2f) "Reset" else "2x Zoom", color = Color.White, fontSize = 11.sp)
+                                Text(if (scale > 1.2f) "Reset" else "2x Zoom", color = dockTextColor, fontSize = 11.sp)
                             }
                         }
 
@@ -240,17 +274,22 @@ fun MediaLightboxDialog(
                                         }
                                     },
                                     enabled = !isSaving,
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                                    border = BorderStroke(1.dp, dockOutlineColor),
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     modifier = Modifier.testTag("media_lightbox_save")
                                 ) {
                                     if (isSaving) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = dockTextColor)
                                     } else {
-                                        Icon(Icons.Default.Download, contentDescription = null, tint = Color(0xFF34D399), modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            Icons.Default.Download,
+                                            contentDescription = null,
+                                            tint = if (isAuroraPulse) Color(0xFF047857) else Color(0xFF34D399),
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Save", color = Color.White, fontSize = 11.sp)
+                                        Text("Save", color = dockTextColor, fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -261,7 +300,10 @@ fun MediaLightboxDialog(
                                         haptic.performPixelClick(view)
                                         onEditInStudio(mediaUrl!!)
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color.Black),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF38BDF8),
+                                        contentColor = if (isAuroraPulse) Color.White else Color.Black
+                                    ),
                                     shape = RoundedCornerShape(12.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     modifier = Modifier.testTag("media_lightbox_edit_studio")

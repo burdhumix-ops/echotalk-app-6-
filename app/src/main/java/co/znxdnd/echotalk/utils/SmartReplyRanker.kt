@@ -52,6 +52,29 @@ object SmartReplyRanker {
         }
     }
 
+    /**
+     * Generates up to 3 optional conversation starters for empty threads using public profile
+     * details and shared opt-in interests. Never auto-sent; users choose whether to tap.
+     */
+    fun suggestConversationStarters(
+        partner: User,
+        sharedInterests: List<String> = emptyList()
+    ): List<String> {
+        val firstName = partner.name.substringBefore(" ").ifBlank { partner.name }
+        val starters = ArrayList<String>(3)
+        val topInterest = sharedInterests.firstOrNull()?.trim()
+        if (!topInterest.isNullOrBlank()) {
+            starters.add("Hey $firstName! Saw you're into $topInterest too ✨")
+        }
+        if (partner.country.isNotBlank() && !partner.country.equals("Global", ignoreCase = true)) {
+            starters.add("Hi $firstName 👋 How's your day in ${partner.country}?")
+        } else {
+            starters.add("Hey $firstName! Nice to connect 👋")
+        }
+        starters.add("Up for a quick Chess round sometime? ♟️")
+        return starters.distinct().take(3)
+    }
+
     private fun containsAny(text: String, vararg keywords: String): Boolean {
         return keywords.any { text.contains(it) }
     }

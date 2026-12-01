@@ -18,3 +18,12 @@ verify_jwt = true
 
 [functions.livekit-token]
 verify_jwt = true
+
+[functions.login-with-username]
+verify_jwt = false
+
+[functions.request-password-reset]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = true

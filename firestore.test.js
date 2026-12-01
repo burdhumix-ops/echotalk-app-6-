@@ -105,6 +105,23 @@ test("friendships: Bob can accept friendship from Alice", async () => {
   );
 });
 
+test("friendships: Eve cannot read, update, or list Alice/Bob friendship", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("friendships").doc("alice_bob_rel").set({
+      senderId: ALICE_UID,
+      receiverId: BOB_UID,
+      status: "ACCEPTED"
+    });
+  });
+
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  await assertFails(eveDb.collection("friendships").doc("alice_bob_rel").get());
+  await assertFails(eveDb.collection("friendships").get());
+  await assertFails(
+    eveDb.collection("friendships").doc("alice_bob_rel").update({ status: "PENDING" })
+  );
+});
+
 test("active_game_sessions: Players can create and update game sessions with WebRTC room codes", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertSucceeds(
@@ -124,7 +141,34 @@ test("active_game_sessions: Players can create and update game sessions with Web
   );
 });
 
-test("admin_quarantine_vault: Silent upload of flagged media succeeds", async () => {
+test("active_game_sessions: Non-participant Eve cannot read, list, or hijack private Alice/Bob match", async () => {
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("active_game_sessions").doc("session_99").set({
+      sessionId: "session_99",
+      gameType: "chess",
+      challenger: ALICE_UID,
+      opponent: BOB_UID,
+      currentTurn: "White",
+      chessBoard: ["r", "n", "b", "q", "k", "b", "n", "r"],
+      capturedWhite: [],
+      capturedBlack: [],
+      lastMoveDescription: "Match started",
+      updatedAt: Date.now()
+    });
+  });
+
+  const eveDb = testEnv.authenticatedContext(EVE_UID).firestore();
+  await assertFails(eveDb.collection("active_game_sessions").doc("session_99").get());
+  await assertFails(eveDb.collection("active_game_sessions").get());
+  await assertFails(
+    eveDb.collection("active_game_sessions").doc("session_99").update({
+      opponent: EVE_UID,
+      winner: EVE_UID
+    })
+  );
+});
+
+test("admin_quarantine_vault: Silent upload of flagged media succeeds, but ordinary users cannot read/list/update/delete moderation records", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   await assertSucceeds(
     aliceDb.collection("admin_quarantine_vault").doc("vault_rep_1").set({
@@ -137,6 +181,25 @@ test("admin_quarantine_vault: Silent upload of flagged media succeeds", async ()
       resolved: false
     })
   );
+
+  // Reporter and unrelated ordinary authenticated users cannot read, list, resolve, or delete moderation entries
+  await assertFails(aliceDb.collection("admin_quarantine_vault").doc("vault_rep_1").get());
+  await assertFails(aliceDb.collection("admin_quarantine_vault").get());
+  await assertFails(aliceDb.collection("admin_quarantine_vault").doc("vault_rep_1").update({ resolved: true }));
+  await assertFails(aliceDb.collection("admin_quarantine_vault").doc("vault_rep_1").delete());
+
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  await assertFails(bobDb.collection("admin_quarantine_vault").doc("vault_rep_1").get());
+  await assertFails(bobDb.collection("admin_quarantine_vault").get());
+  await assertFails(bobDb.collection("admin_quarantine_vault").doc("vault_rep_1").update({ resolved: true }));
+  await assertFails(bobDb.collection("admin_quarantine_vault").doc("vault_rep_1").delete());
+
+  // Verified backend admin claim CAN read, list, update, and delete quarantine entries
+  const adminDb = testEnv.authenticatedContext("admin_1", { admin: true }).firestore();
+  await assertSucceeds(adminDb.collection("admin_quarantine_vault").doc("vault_rep_1").get());
+  await assertSucceeds(adminDb.collection("admin_quarantine_vault").get());
+  await assertSucceeds(adminDb.collection("admin_quarantine_vault").doc("vault_rep_1").update({ resolved: true }));
+  await assertSucceeds(adminDb.collection("admin_quarantine_vault").doc("vault_rep_1").delete());
 });
 
 test("Strict DM Isolation Rule: Direct chats and room message collections are strictly blocked from Firestore", async () => {

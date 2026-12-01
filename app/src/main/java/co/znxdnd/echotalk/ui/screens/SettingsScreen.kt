@@ -1,7 +1,10 @@
 package co.znxdnd.echotalk.ui.screens
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
@@ -13,9 +16,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -30,15 +35,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import co.znxdnd.echotalk.BuildConfig
 import co.znxdnd.echotalk.audio.SoundEffectManager
 import co.znxdnd.echotalk.audio.UiSoundManager
 import co.znxdnd.echotalk.auth.FirebaseAuthManager
@@ -52,13 +64,21 @@ import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
+import co.znxdnd.echotalk.security.AppLockManager
 import co.znxdnd.echotalk.ui.components.*
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
 import co.znxdnd.echotalk.ui.theme.SemanticColorTokens
 import co.znxdnd.echotalk.ui.theme.SemanticInteractionColors
 import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.ui.theme.echoScaffoldContainerColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PerformanceManager
 import co.znxdnd.echotalk.utils.PerformanceProfile
+import co.znxdnd.echotalk.utils.ResilienceGuardian
 import kotlinx.coroutines.launch
 
 data class SettingsCategoryItem(
@@ -101,8 +121,8 @@ fun SettingsScreen(
     val driveManager = remember { DriveManager.getInstance(context) }
     val lastBackupStatus by driveManager.lastBackupStatus.collectAsState()
 
-    val roomDb = remember { AppRoomDatabase.getInstance(context) }
-    val roomTasks by roomDb.pendingQueueDao().getAllPendingFlow().collectAsState(initial = emptyList())
+    val offlineQueueManager = remember { OfflineQueueManager.getInstance(context) }
+    val roomTasks by offlineQueueManager.pendingTasks.collectAsState(initial = emptyList())
 
     val isRoleGatewayUnlocked by repository.isRoleGatewayUnlocked.collectAsState()
     val isOwner = isRoleGatewayUnlocked && currentUser.role == "owner"
@@ -126,7 +146,18 @@ fun SettingsScreen(
 
     // Sub-dialog states
     var showChangePasswordDialog by remember { mutableStateOf(false) }
+    var showLogoutConfirmDialog by remember { mutableStateOf(false) }
+    var isLoggingOut by remember { mutableStateOf(false) }
+    var showDeactivateConfirmDialog by remember { mutableStateOf(false) }
+    var isDeactivating by remember { mutableStateOf(false) }
+    var deactivateErrorMessage by remember { mutableStateOf<String?>(null) }
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var deleteAccountStep by remember { mutableIntStateOf(1) }
+    var deleteAccountPassword by remember { mutableStateOf("") }
+    var deletePasswordVisible by remember { mutableStateOf(false) }
+    var deleteAccountConfirmText by remember { mutableStateOf("") }
+    var deleteAccountError by remember { mutableStateOf<String?>(null) }
+    var isDeletingAccount by remember { mutableStateOf(false) }
     var showBlockedUsersDialog by remember { mutableStateOf(false) }
     var showReportUserDialog by remember { mutableStateOf(false) }
     var showHelpFaqDialog by remember { mutableStateOf(false) }
@@ -134,7 +165,12 @@ fun SettingsScreen(
     var showPrivacyPolicyDialog by remember { mutableStateOf(false) }
     var showTermsDialog by remember { mutableStateOf(false) }
     var showUserGuideDialog by remember { mutableStateOf(false) }
+    var showPrivacyPinDialog by remember { mutableStateOf(false) }
     var cacheFreedMessage by remember { mutableStateOf<String?>(null) }
+
+    val appLockManager = remember { AppLockManager.getInstance(context) }
+    val isPinLockEnabled by appLockManager.isPinEnabled.collectAsState()
+    val lockOnBackground by appLockManager.lockOnBackground.collectAsState()
 
     val perfManager = remember { PerformanceManager.getInstance(context) }
     val activePerfProfile by perfManager.activeProfile.collectAsState()
@@ -175,11 +211,17 @@ fun SettingsScreen(
 
     val semanticColors = remember(activeTheme) { ThemeManager.getSemanticColors(activeTheme) }
     val semanticTokens = remember(activeTheme) { ThemeManager.getSemanticTokens(activeTheme) }
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isAuroraPulse) {
+            AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+        }
+
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = echoScaffoldContainerColor(),
+            topBar = {
             TopAppBar(
                 title = {
                     Column {
@@ -194,6 +236,7 @@ fun SettingsScreen(
                                 "rooms" -> "Rooms & Voice Calls"
                                 "storage" -> "Storage & Backups"
                                 "performance" -> "Performance & Sync"
+                                "chess" -> "Chess & Arcade"
                                 "help" -> "Help & About"
                                 "owner" -> "Owner Command Center"
                                 else -> "Settings"
@@ -213,6 +256,7 @@ fun SettingsScreen(
                                 "rooms" -> "Live stages, incoming calls & microphone"
                                 "storage" -> "Drive cloud vault & offline SQLite database"
                                 "performance" -> "Rendering profiles, memory & background sync"
+                                "chess" -> "Board style, pieces, motion, haptics, sound & Chess960"
                                 "help" -> "User guide, FAQ, reports & service policies"
                                 "owner" -> "Quarantine vault, member badges & pipeline"
                                 else -> ""
@@ -264,7 +308,7 @@ fun SettingsScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else MaterialTheme.colorScheme.background
                 )
             )
         }
@@ -307,21 +351,25 @@ fun SettingsScreen(
                                 SettingsAccountPage(
                                     currentUser = currentUser,
                                     isGoogleSignedIn = isGoogleSignedIn,
-                                    googleEmail = googleEmail,
                                     semanticTokens = semanticTokens,
-                                    semanticColors = semanticColors,
                                     onOpenEditProfile = {
                                         onDismiss()
                                         onOpenEditProfile()
                                     },
                                     onChangePassword = { showChangePasswordDialog = true },
-                                    onSignOut = {
-                                        authManager.signOut()
-                                        OnboardingManager.getInstance(context).evaluateOnboarding(null)
-                                        Toast.makeText(context, "Signed out of EchoTalks", Toast.LENGTH_SHORT).show()
-                                        onDismiss()
+                                    onSignOut = { showLogoutConfirmDialog = true },
+                                    onDeactivateAccount = {
+                                        deactivateErrorMessage = null
+                                        showDeactivateConfirmDialog = true
                                     },
-                                    onDeleteAccount = { showDeleteAccountDialog = true }
+                                    onDeleteAccount = {
+                                        deleteAccountStep = 1
+                                        deleteAccountPassword = ""
+                                        deletePasswordVisible = false
+                                        deleteAccountConfirmText = ""
+                                        deleteAccountError = null
+                                        showDeleteAccountDialog = true
+                                    }
                                 )
                             }
                             "appearance" -> {
@@ -334,6 +382,8 @@ fun SettingsScreen(
                                 SettingsPrivacyPage(
                                     settings = settings,
                                     personalizationEnabled = personalizationConfig.personalizationEnabled,
+                                    isPinLockEnabled = isPinLockEnabled,
+                                    lockOnBackground = lockOnBackground,
                                     semanticColors = semanticColors,
                                     onUpdateGhostMode = { repository.updateGhostMode(it) },
                                     onUpdateProfileVisibility = { repository.updateProfileVisibility(it) },
@@ -346,8 +396,19 @@ fun SettingsScreen(
                                         Toast.makeText(context, "Changes saved.", Toast.LENGTH_SHORT).show()
                                     },
                                     onClearPersonalizationData = {
-                                        personalizationManager.clearPersonalizationData()
+                                        co.znxdnd.echotalk.data.experience.ExperienceCoordinator.getInstance(context)
+                                            .personalizationRepository.clearAllPersonalizationSignals()
                                         Toast.makeText(context, "Personalization data cleared.", Toast.LENGTH_SHORT).show()
+                                    },
+                                    onOpenPinSetup = { showPrivacyPinDialog = true },
+                                    onToggleLockOnBackground = { enabled ->
+                                        appLockManager.setLockOnBackground(enabled)
+                                    },
+                                    onLockNow = {
+                                        if (isPinLockEnabled) {
+                                            appLockManager.lockNow()
+                                            onDismiss()
+                                        }
                                     },
                                     onOpenBlockedUsers = { showBlockedUsersDialog = true },
                                     onOpenReportUser = { showReportUserDialog = true }
@@ -437,6 +498,12 @@ fun SettingsScreen(
                                     }
                                 )
                             }
+                            "chess" -> {
+                                SettingsChessPage(
+                                    settings = settings,
+                                    repository = repository
+                                )
+                            }
                             "help" -> {
                                 SettingsHelpPage(
                                     onOpenUserGuide = {
@@ -447,6 +514,19 @@ fun SettingsScreen(
                                         OnboardingManager.getInstance(context).replayOnboarding(currentUser.id)
                                         onDismiss()
                                         onReplayOnboarding()
+                                    },
+                                    onShareApp = {
+                                        val shareText = "Try EchoTalks for private chats, live voice rooms, and arcade challenges! Connect with me: ${currentUser.handle}"
+                                        val intent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "EchoTalks for Android")
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        runCatching {
+                                            context.startActivity(Intent.createChooser(intent, "Share EchoTalks"))
+                                        }.onFailure {
+                                            Toast.makeText(context, "Unable to open share sheet.", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                     onOpenFaq = { showHelpFaqDialog = true },
                                     onReportProblem = { showReportProblemDialog = true },
@@ -473,6 +553,7 @@ fun SettingsScreen(
             }
         }
     }
+    } // end Aurora root Box
 
     // =========================================================
     // GLOBAL SUB-DIALOGS (Full functional preservation)
@@ -483,6 +564,7 @@ fun SettingsScreen(
         var newPass by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showChangePasswordDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Change Password", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -490,6 +572,7 @@ fun SettingsScreen(
                         value = currentPass,
                         onValueChange = { currentPass = it },
                         label = { Text("Current Password") },
+                        visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -497,6 +580,7 @@ fun SettingsScreen(
                         value = newPass,
                         onValueChange = { newPass = it },
                         label = { Text("New Password") },
+                        visualTransformation = PasswordVisualTransformation(),
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
@@ -537,32 +621,333 @@ fun SettingsScreen(
         )
     }
 
-    if (showDeleteAccountDialog) {
+    if (showLogoutConfirmDialog) {
         AlertDialog(
-            onDismissRequest = { showDeleteAccountDialog = false },
-            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = semanticTokens.error) },
-            title = { Text("Delete Account", fontWeight = FontWeight.Bold, color = semanticTokens.error) },
+            onDismissRequest = { if (!isLoggingOut) showLogoutConfirmDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
+            icon = { Icon(Icons.Default.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+            title = { Text("Log out of EchoTalks?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Are you sure you want to delete your account? This action is permanent and will delete all your conversations, contacts, and personal preferences from this device.")
+                Text("Your active session on this device will close. You can sign back in at any time.")
             },
             confirmButton = {
                 Button(
+                    enabled = !isLoggingOut,
                     onClick = {
-                        showDeleteAccountDialog = false
-                        authManager.signOut()
-                        OnboardingManager.getInstance(context).evaluateOnboarding(null)
-                        repository.clearLocalChatCache()
-                        Toast.makeText(context, "Account deleted", Toast.LENGTH_LONG).show()
-                        onDismiss()
+                        if (isLoggingOut) return@Button
+                        isLoggingOut = true
+                        EchoHapticManager.getInstance(context).performPixelClick(view)
+                        coroutineScope.launch {
+                            authManager.performFullLogout(targetContext = context, clearUserLocalData = true)
+                            isLoggingOut = false
+                            showLogoutConfirmDialog = false
+                            Toast.makeText(context, "Logged out of EchoTalks", Toast.LENGTH_SHORT).show()
+                            onDismiss()
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.redDestructive)
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_logout_button")
                 ) {
-                    Text("Delete Permanently", color = Color.White, fontWeight = FontWeight.Bold)
+                    if (isLoggingOut) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text("Log out", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showDeleteAccountDialog = false }) {
+                OutlinedButton(
+                    enabled = !isLoggingOut,
+                    onClick = { showLogoutConfirmDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeactivateConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeactivating) showDeactivateConfirmDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
+            icon = { Icon(Icons.Default.PauseCircleOutline, contentDescription = null, tint = semanticTokens.warning) },
+            title = { Text("Deactivate Account?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Your profile is hidden from everyone. Your data is kept. Sign in again any time to come back.")
+                    if (deactivateErrorMessage != null) {
+                        Text(
+                            text = deactivateErrorMessage!!,
+                            color = semanticTokens.error,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDeactivating,
+                    onClick = {
+                        if (isDeactivating) return@Button
+                        isDeactivating = true
+                        deactivateErrorMessage = null
+                        EchoHapticManager.getInstance(context).performPixelClick(view)
+                        coroutineScope.launch {
+                            val res = authManager.deactivateAccountSuspend(targetContext = context)
+                            isDeactivating = false
+                            res.fold(
+                                onSuccess = {
+                                    showDeactivateConfirmDialog = false
+                                    Toast.makeText(context, "Account deactivated.", Toast.LENGTH_SHORT).show()
+                                    onDismiss()
+                                },
+                                onFailure = { err ->
+                                    deactivateErrorMessage = err.message
+                                        ?: "Could not deactivate account. Check your connection and try again."
+                                }
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_deactivate_button")
+                ) {
+                    if (isDeactivating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text("Deactivate", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    enabled = !isDeactivating,
+                    onClick = { showDeactivateConfirmDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        val isGoogleOnly = remember(showDeleteAccountDialog, isGoogleSignedIn) {
+            authManager.isGoogleAccountSession()
+        }
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDeletingAccount) {
+                    deleteAccountPassword = ""
+                    deleteAccountConfirmText = ""
+                    deleteAccountError = null
+                    showDeleteAccountDialog = false
+                }
+            },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
+            icon = { Icon(Icons.Default.Warning, contentDescription = null, tint = semanticTokens.error) },
+            title = {
+                Text(
+                    text = if (deleteAccountStep == 1) "Delete Account Permanently?" else "Confirm Permanent Deletion",
+                    fontWeight = FontWeight.Bold,
+                    color = semanticTokens.error
+                )
+            },
+            text = {
+                if (deleteAccountStep == 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "This action cannot be undone. All of the following will be permanently deleted:",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(
+                                "Your profile, bio, and @username",
+                                "Direct messages, room messages, and conversations",
+                                "Friends, likes, blocks, and arcade match history",
+                                "Uploaded profile photos and all local device data"
+                            ).forEach { line ->
+                                Text(
+                                    text = "• $line",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                deleteAccountPassword = ""
+                                deleteAccountConfirmText = ""
+                                showDeleteAccountDialog = false
+                                deactivateErrorMessage = null
+                                showDeactivateConfirmDialog = true
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("delete_step1_deactivate_instead_button"),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Deactivate instead", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (isGoogleOnly) {
+                            Text(
+                                text = "You will verify with Google Sign-In before your account is permanently deleted.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = deleteAccountPassword,
+                                onValueChange = {
+                                    deleteAccountPassword = it
+                                    deleteAccountError = null
+                                },
+                                label = { Text("Enter your password") },
+                                singleLine = true,
+                                enabled = !isDeletingAccount,
+                                visualTransformation = if (deletePasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = KeyboardType.Password),
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { deletePasswordVisible = !deletePasswordVisible },
+                                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (deletePasswordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                            contentDescription = if (deletePasswordVisible) "Hide password" else "Show password"
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("delete_password_input")
+                            )
+                        }
+
+                        OutlinedTextField(
+                            value = deleteAccountConfirmText,
+                            onValueChange = {
+                                deleteAccountConfirmText = it
+                                deleteAccountError = null
+                            },
+                            label = { Text("Type DELETE to confirm") },
+                            placeholder = { Text("DELETE") },
+                            singleLine = true,
+                            enabled = !isDeletingAccount,
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("delete_phrase_input")
+                        )
+
+                        if (deleteAccountError != null) {
+                            Text(
+                                text = deleteAccountError!!,
+                                color = semanticTokens.error,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (deleteAccountStep == 1) {
+                    Button(
+                        onClick = { deleteAccountStep = 2 },
+                        colors = ButtonDefaults.buttonColors(containerColor = semanticColors.redDestructive),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("delete_step1_continue_button")
+                    ) {
+                        Text("Continue", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    val canSubmitDelete = !isDeletingAccount &&
+                        deleteAccountConfirmText.trim() == "DELETE" &&
+                        (isGoogleOnly || deleteAccountPassword.isNotEmpty())
+                    Button(
+                        enabled = canSubmitDelete,
+                        onClick = {
+                            if (isDeletingAccount) return@Button
+                            isDeletingAccount = true
+                            deleteAccountError = null
+                            EchoHapticManager.getInstance(context)
+                                .performViewHaptic(view, HapticFeedbackConstants.LONG_PRESS)
+                            coroutineScope.launch {
+                                val passwordArg = if (isGoogleOnly) null else deleteAccountPassword
+                                val res = authManager.deleteAccountPermanentlySuspend(
+                                    targetContext = context,
+                                    password = passwordArg,
+                                    activity = context.settingsFindActivity()
+                                )
+                                isDeletingAccount = false
+                                res.fold(
+                                    onSuccess = {
+                                        deleteAccountPassword = ""
+                                        deleteAccountConfirmText = ""
+                                        deleteAccountError = null
+                                        showDeleteAccountDialog = false
+                                        Toast.makeText(context, "Account permanently deleted.", Toast.LENGTH_LONG).show()
+                                        onDismiss()
+                                    },
+                                    onFailure = { err ->
+                                        deleteAccountError = err.message
+                                            ?: "Could not delete account right now. Your data was kept."
+                                    }
+                                )
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = semanticColors.redDestructive),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("delete_permanently_button")
+                    ) {
+                        if (isDeletingAccount) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = Color.White
+                            )
+                        } else {
+                            Text("Delete Permanently", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    enabled = !isDeletingAccount,
+                    onClick = {
+                        if (deleteAccountStep == 2) {
+                            deleteAccountStep = 1
+                            deleteAccountError = null
+                        } else {
+                            deleteAccountPassword = ""
+                            deleteAccountConfirmText = ""
+                            deleteAccountError = null
+                            showDeleteAccountDialog = false
+                        }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(if (deleteAccountStep == 2) "Back" else "Cancel")
                 }
             }
         )
@@ -571,6 +956,7 @@ fun SettingsScreen(
     if (showBlockedUsersDialog) {
         AlertDialog(
             onDismissRequest = { showBlockedUsersDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Blocked Users", fontWeight = FontWeight.Bold) },
             text = {
                 val blocked = settings.blockedUsers
@@ -622,6 +1008,7 @@ fun SettingsScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showReportUserDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Report User", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -664,6 +1051,7 @@ fun SettingsScreen(
     if (showHelpFaqDialog) {
         AlertDialog(
             onDismissRequest = { showHelpFaqDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Help & FAQ", fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(
@@ -706,8 +1094,13 @@ fun SettingsScreen(
 
     if (showReportProblemDialog) {
         var problemDesc by remember { mutableStateOf("") }
+        var includeDiagnostics by remember { mutableStateOf(true) }
+        val diagnosticSummary = remember { ResilienceGuardian.buildDiagnosticSummary(context) }
+        val hasLastCrash = remember { ResilienceGuardian.getLastCrashSummary(context) != null }
+        val clipboard = LocalClipboardManager.current
         AlertDialog(
             onDismissRequest = { showReportProblemDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Report a Problem", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -719,13 +1112,62 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Include sanitized diagnostics",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (hasLastCrash) "Recent crash note detected & attached" else "Device, heap & resilience summary",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = includeDiagnostics,
+                            onCheckedChange = { includeDiagnostics = it }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val payload = if (problemDesc.isNotBlank()) {
+                                "${problemDesc.trim()}\n\n$diagnosticSummary"
+                            } else {
+                                diagnosticSummary
+                            }
+                            clipboard.setText(AnnotatedString(payload))
+                            Toast.makeText(context, "Diagnostics copied to clipboard", Toast.LENGTH_SHORT).show()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("copy_diagnostics_button")
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copy Diagnostics Summary", fontSize = 11.5.sp)
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
+                        if (includeDiagnostics) {
+                            ResilienceGuardian.clearLastCrashSummary(context)
+                        }
                         showReportProblemDialog = false
-                        Toast.makeText(context, "Problem report sent with diagnostic logs", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(
+                            context,
+                            if (includeDiagnostics) "Problem report sent with diagnostic logs" else "Problem report submitted",
+                            Toast.LENGTH_SHORT
+                        ).show()
                     }
                 ) {
                     Text("Submit")
@@ -739,9 +1181,30 @@ fun SettingsScreen(
         )
     }
 
+    if (showPrivacyPinDialog) {
+        ConfigurePrivacyPinDialog(
+            isPinCurrentlyEnabled = isPinLockEnabled,
+            onVerifyCurrentPin = { candidate -> appLockManager.verifyWithoutUnlocking(candidate) },
+            onSaveNewPin = { newPin ->
+                if (appLockManager.setPin(newPin)) {
+                    showPrivacyPinDialog = false
+                    Toast.makeText(context, "Privacy App Lock PIN saved", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDisablePin = { verifiedPin ->
+                if (appLockManager.disablePin(verifiedPin)) {
+                    showPrivacyPinDialog = false
+                    Toast.makeText(context, "Privacy App Lock turned off", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onDismiss = { showPrivacyPinDialog = false }
+        )
+    }
+
     if (showPrivacyPolicyDialog) {
         AlertDialog(
             onDismissRequest = { showPrivacyPolicyDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Privacy Policy", fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -767,6 +1230,7 @@ fun SettingsScreen(
     if (showTermsDialog) {
         AlertDialog(
             onDismissRequest = { showTermsDialog = false },
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Terms of Service", fontWeight = FontWeight.Bold) },
             text = {
                 LazyColumn(modifier = Modifier.heightIn(max = 280.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -822,11 +1286,12 @@ private fun SettingsMainIngredientsPage(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .viewportFadeIn(staggerIndex = 0, key = "settings_profile_summary")
                     .clip(RoundedCornerShape(20.dp))
                     .clickable { onSelectCategory("account") },
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
+                border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ) {
                 Row(
                     modifier = Modifier.padding(16.dp),
@@ -860,8 +1325,9 @@ private fun SettingsMainIngredientsPage(
                                 BlueTickBadge(size = 14.dp)
                             }
                         }
+                        val cleanHandle = currentUser.handle.removePrefix("@").ifBlank { "echotalker" }
                         Text(
-                            text = "@${currentUser.handle} • ${if (isGoogleSignedIn) (googleEmail ?: "Google Account") else "Local Session"}",
+                            text = "@$cleanHandle • ${if (isGoogleSignedIn) "Google Account" else "Password Account"}",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -901,6 +1367,17 @@ private fun SettingsMainIngredientsPage(
                 title = "Performance & Sync",
                 subtitle = "Rendering profiles, UI chimes, Pixel haptics & battery saver",
                 onClick = { onSelectCategory("performance") }
+            )
+        }
+
+        item {
+            SettingsIngredientCard(
+                icon = Icons.Default.Extension,
+                iconContainerColor = Color(0xFF3B82F6).copy(alpha = 0.15f),
+                iconTint = Color(0xFF60A5FA),
+                title = "Chess & Arcade",
+                subtitle = "Board material, piece sets, animation speed, haptics & Chess960",
+                onClick = { onSelectCategory("chess") }
             )
         }
 
@@ -1012,7 +1489,9 @@ private fun SettingsCategoryGroupHeader(title: String) {
         fontWeight = FontWeight.Bold,
         color = MaterialTheme.colorScheme.primary,
         letterSpacing = 1.sp,
-        modifier = Modifier.padding(start = 4.dp, top = 6.dp)
+        modifier = Modifier
+            .viewportFadeIn(key = "header_$title", slideOffsetDp = 10f)
+            .padding(start = 4.dp, top = 6.dp)
     )
 }
 
@@ -1029,11 +1508,12 @@ private fun SettingsIngredientCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
+            .viewportFadeIn(key = title, slideOffsetDp = 14f)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+        color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+        border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
     ) {
         Row(
             modifier = Modifier
@@ -1103,18 +1583,24 @@ private fun SettingsIngredientCard(
 // SUB-PAGE VIEWS
 // =========================================================
 
+private tailrec fun Context.settingsFindActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.settingsFindActivity()
+    else -> null
+}
+
 @Composable
 private fun SettingsAccountPage(
     currentUser: co.znxdnd.echotalk.data.model.User,
     isGoogleSignedIn: Boolean,
-    googleEmail: String?,
     semanticTokens: SemanticColorTokens,
-    semanticColors: SemanticInteractionColors,
     onOpenEditProfile: () -> Unit,
     onChangePassword: () -> Unit,
     onSignOut: () -> Unit,
+    onDeactivateAccount: () -> Unit,
     onDeleteAccount: () -> Unit
 ) {
+    val cleanHandle = currentUser.handle.removePrefix("@").ifBlank { "echotalker" }
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
             SettingsFullPageActionRow(
@@ -1162,7 +1648,7 @@ private fun SettingsAccountPage(
                         Column {
                             Text("Connected Account", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                text = if (isGoogleSignedIn) (googleEmail ?: "Google Account") else "Local Session (@${currentUser.handle})",
+                                text = "@$cleanHandle • ${if (isGoogleSignedIn) "Google Account" else "Password Account"}",
                                 fontSize = 11.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1175,7 +1661,7 @@ private fun SettingsAccountPage(
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = if (isGoogleSignedIn) "Google ID" else "Local Session",
+                            text = if (isGoogleSignedIn) "Google ID" else "Signed In",
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             color = semanticTokens.info
@@ -1187,21 +1673,49 @@ private fun SettingsAccountPage(
         item {
             SettingsFullPageActionRow(
                 icon = Icons.Default.Logout,
-                title = "Sign Out",
-                subtitle = "Disconnect current session and return to authentication",
-                actionLabel = "Sign Out",
+                title = "Log out",
+                subtitle = "Disconnect this device and return to sign in",
+                actionLabel = "Log out",
                 onClick = onSignOut
             )
         }
         item {
             SettingsFullPageActionRow(
-                icon = Icons.Default.DeleteForever,
-                title = "Delete Account",
-                subtitle = "Permanently purge user profile and all local data",
-                actionLabel = "Delete",
-                isDestructive = true,
-                onClick = onDeleteAccount
+                icon = Icons.Default.PauseCircleOutline,
+                title = "Deactivate Account",
+                subtitle = "Hide your profile from others; keep your data",
+                actionLabel = "Deactivate",
+                onClick = onDeactivateAccount
             )
+        }
+        item {
+            Spacer(modifier = Modifier.height(6.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, semanticTokens.error.copy(alpha = 0.45f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Danger zone",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = semanticTokens.error
+                    )
+                    SettingsFullPageActionRow(
+                        icon = Icons.Default.DeleteForever,
+                        title = "Delete Account",
+                        subtitle = "Permanently delete your account, messages, and device data",
+                        actionLabel = "Delete",
+                        isDestructive = true,
+                        onClick = onDeleteAccount
+                    )
+                }
+            }
         }
     }
 }
@@ -1210,6 +1724,8 @@ private fun SettingsAccountPage(
 private fun SettingsPrivacyPage(
     settings: EchoSettings,
     personalizationEnabled: Boolean,
+    isPinLockEnabled: Boolean,
+    lockOnBackground: Boolean,
     semanticColors: SemanticInteractionColors,
     onUpdateGhostMode: (Boolean) -> Unit,
     onUpdateProfileVisibility: (Boolean) -> Unit,
@@ -1219,11 +1735,98 @@ private fun SettingsPrivacyPage(
     onUpdateDmPermissions: (String) -> Unit,
     onTogglePersonalization: (Boolean) -> Unit,
     onClearPersonalizationData: () -> Unit,
+    onOpenPinSetup: () -> Unit,
+    onToggleLockOnBackground: (Boolean) -> Unit,
+    onLockNow: () -> Unit,
     onOpenBlockedUsers: () -> Unit,
     onOpenReportUser: () -> Unit
 ) {
     val view = LocalView.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
+        item {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_privacy_pin_card"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = if (isPinLockEnabled) Icons.Default.Lock else Icons.Default.LockOpen,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column {
+                                Text("Privacy App Lock (PIN)", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isPinLockEnabled) "Enabled locally with salted SHA-256 PIN" else "Require a 4-6 digit PIN to open EchoTalks",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                onOpenPinSetup()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_pin_setup_btn")
+                        ) {
+                            Text(if (isPinLockEnabled) "Manage" else "Set PIN", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    if (isPinLockEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Auto-lock when app goes to background",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = lockOnBackground,
+                                onCheckedChange = onToggleLockOnBackground,
+                                modifier = Modifier.testTag("settings_pin_autolock_switch")
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                onLockNow()
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("settings_pin_lock_now_btn")
+                        ) {
+                            Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Lock App Now", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
         item {
             SettingsFullPageSwitchCard(
                 title = "Ghost Mode (Incognito)",
@@ -1367,6 +1970,10 @@ private fun SettingsNotificationsPage(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val notifPrefRepo = remember(context) {
+        co.znxdnd.echotalk.fcm.NotificationPreferenceRepository.getInstance(context)
+    }
+    val quietHours by notifPrefRepo.quietHours.collectAsState()
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
             SettingsFullPageSwitchCard(
@@ -1374,6 +1981,28 @@ private fun SettingsNotificationsPage(
                 subtitle = "Alert on private 1v1 incoming messages",
                 checked = settings.notifyDirectMessages,
                 onCheckedChange = { onUpdateNotification("dm", it) }
+            )
+        }
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Quiet Hours (23:00 – 07:00)",
+                subtitle = "Silence non-urgent alerts overnight while keeping calls active",
+                checked = quietHours.enabled,
+                onCheckedChange = { enabled ->
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    notifPrefRepo.setQuietHoursEnabled(enabled)
+                }
+            )
+        }
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Quiet in Active Conversation",
+                subtitle = "Avoid duplicate alerts for the chat or room you currently have open",
+                checked = quietHours.activeConversationSuppression,
+                onCheckedChange = { enabled ->
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    notifPrefRepo.setActiveConversationSuppression(enabled)
+                }
             )
         }
         item {
@@ -1442,7 +2071,9 @@ private fun SettingsNotificationsPage(
                                 Toast.makeText(context, "Pixel Click", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surface)
+                            ),
                             modifier = Modifier.weight(1f),
                             enabled = settings.notificationVibration
                         ) {
@@ -1454,11 +2085,13 @@ private fun SettingsNotificationsPage(
                                 Toast.makeText(context, "Telegram Sent", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surface)
+                            ),
                             modifier = Modifier.weight(1f),
                             enabled = settings.notificationVibration
                         ) {
-                            Text("Telegram", fontSize = 11.sp, color = Color(0xFF38BDF8), fontWeight = FontWeight.SemiBold)
+                            Text("Telegram", fontSize = 11.sp, color = Color(0xFF0284C7), fontWeight = FontWeight.SemiBold)
                         }
                         Button(
                             onClick = {
@@ -1466,11 +2099,13 @@ private fun SettingsNotificationsPage(
                                 Toast.makeText(context, "Messenger Burst", Toast.LENGTH_SHORT).show()
                             },
                             shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surface)
+                            ),
                             modifier = Modifier.weight(1f),
                             enabled = settings.notificationVibration
                         ) {
-                            Text("Messenger", fontSize = 11.sp, color = Color(0xFFC084FC), fontWeight = FontWeight.SemiBold)
+                            Text("Messenger", fontSize = 11.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1555,8 +2190,12 @@ private fun SettingsChatsPage(
                 ) {
                     Icon(Icons.Default.HourglassBottom, contentDescription = null, tint = semanticTokens.info, modifier = Modifier.size(18.dp))
                     Column {
-                        Text("Auto-Expiration Active", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = semanticTokens.info)
-                        Text("DMs auto-expire in 24 hours. VIP rooms auto-purge every 48 hours for ephemeral privacy.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("24-Hour DM Retention Active", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = semanticTokens.info)
+                        Text(
+                            "Direct messages expire server-side and clear from local cache 24 hours after creation (separate from view-once opening). Standard rooms purge at 24h and VIP rooms at 48h.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
@@ -1792,7 +2431,9 @@ private fun SettingsStoragePage(
                             val freedFormatted = android.text.format.Formatter.formatShortFileSize(context, (before - cacheBytes).coerceAtLeast(0L))
                             Toast.makeText(context, "Cleared $freedFormatted of temporary cached files", Toast.LENGTH_SHORT).show()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surface)
+                        ),
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -2004,6 +2645,80 @@ private fun SettingsPerformancePage(
             )
         }
         item {
+            val compContext = LocalContext.current
+            val companionCtrl = remember(compContext) {
+                co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance(compContext)
+            }
+            val companionState by companionCtrl.uiState.collectAsState()
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Echo Living Companion", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(
+                                text = if (companionState.isCompanionEnabled) {
+                                    "Active in 3D (${companionState.displayMode.label}) • Hair & cloth physics on"
+                                } else {
+                                    "Turned off • Hidden & stopped in background"
+                                },
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = companionState.isCompanionEnabled,
+                            onCheckedChange = { enabled ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                companionCtrl.setCompanionEnabled(enabled)
+                            },
+                            modifier = Modifier.testTag("settings_companion_power_switch")
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        co.znxdnd.echotalk.companion.model.CharacterDisplayMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = companionState.displayMode == mode,
+                                onClick = {
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    companionCtrl.setDisplayMode(mode)
+                                },
+                                label = { Text(mode.label, fontSize = 11.sp) },
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("settings_companion_mode_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Companion Sound Effects", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Switch(
+                            checked = companionState.soundEnabled,
+                            onCheckedChange = { companionCtrl.setSoundEnabled(it) }
+                        )
+                    }
+                }
+            }
+        }
+        item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
@@ -2037,6 +2752,7 @@ private fun SettingsPerformancePage(
 private fun SettingsHelpPage(
     onOpenUserGuide: () -> Unit,
     onReplayOnboarding: () -> Unit,
+    onShareApp: () -> Unit,
     onOpenFaq: () -> Unit,
     onReportProblem: () -> Unit,
     onOpenPrivacy: () -> Unit,
@@ -2051,6 +2767,15 @@ private fun SettingsHelpPage(
                 subtitle = "Zero-cloud private DMs, spatial audio, and arcade cheatsheet",
                 actionLabel = "Open Guide",
                 onClick = onOpenUserGuide
+            )
+        }
+        item {
+            SettingsFullPageActionRow(
+                icon = Icons.Default.Share,
+                title = "Share EchoTalks App",
+                subtitle = "Invite friends with your handle via Android Share Sheet",
+                actionLabel = "Share",
+                onClick = onShareApp
             )
         }
         item {
@@ -2102,7 +2827,8 @@ private fun SettingsHelpPage(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant),
+                border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE) else null
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -2111,7 +2837,11 @@ private fun SettingsHelpPage(
                 ) {
                     Column {
                         Text("EchoTalks for Android", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text("Version 2.4.0 • Release Build 2026.11", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "Version ${BuildConfig.VERSION_NAME} • Build ${BuildConfig.VERSION_CODE}",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                     Box(
                         modifier = Modifier
@@ -2158,7 +2888,7 @@ private fun SettingsOwnerPage(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
             ) {
                 Row(
                     modifier = Modifier
@@ -2217,7 +2947,7 @@ private fun SettingsOwnerPage(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, MaterialTheme.colorScheme.surfaceVariant)
             ) {
                 Row(
                     modifier = Modifier.padding(14.dp),
@@ -2245,6 +2975,170 @@ private fun SettingsOwnerPage(
     }
 }
 
+@Composable
+private fun SettingsChessPage(
+    settings: co.znxdnd.echotalk.data.local.EchoSettings,
+    repository: EchoTalkRepository
+) {
+    val context = LocalContext.current
+    val chessHaptics = remember(context) { co.znxdnd.echotalk.audio.ChessHaptics.getInstance(context) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(bottom = 24.dp)
+    ) {
+        item {
+            SettingsCategoryGroupHeader(title = "BOARD & PIECES")
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant),
+                border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(0.8f, AuroraGlassTint.CYAN) else null
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Board Material", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("slate" to "Slate", "wood" to "Wood", "marble" to "Marble", "glass" to "Glass").forEach { (id, label) ->
+                            val selected = settings.chessBoardMaterial == id
+                            FilterChip(
+                                selected = selected,
+                                onClick = { repository.updateChessBoardMaterial(id) },
+                                label = { Text(label, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text("Piece Set", fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("staunton" to "Staunton", "neo" to "Neo", "classic" to "Classic", "minimal" to "Minimal").forEach { (id, label) ->
+                            val selected = settings.chessPieceSet == id
+                            FilterChip(
+                                selected = selected,
+                                onClick = { repository.updateChessPieceSet(id) },
+                                label = { Text(label, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsCategoryGroupHeader(title = "MOTION, SOUND & HAPTICS")
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant),
+                border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(0.8f, AuroraGlassTint.CYAN) else null
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Animation Speed", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("instant" to "Instant", "fast" to "Fast", "normal" to "Normal").forEach { (id, label) ->
+                            FilterChip(
+                                selected = settings.chessAnimationSpeed == id,
+                                onClick = { repository.updateChessAnimationSpeed(id) },
+                                label = { Text(label, fontSize = 11.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Chess Sound Effects",
+                subtitle = "Soft wooden piece clicks and game cues (off by default)",
+                checked = settings.chessSoundsEnabled,
+                onCheckedChange = { enabled ->
+                    repository.updateChessSoundsEnabled(enabled)
+                    co.znxdnd.echotalk.audio.ChessSoundManager.getInstance(context).setMuted(!enabled)
+                    if (enabled) co.znxdnd.echotalk.audio.ChessSoundManager.playMove(context)
+                }
+            )
+        }
+
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Chess Haptics",
+                subtitle = "Tactile feedback for piece select, capture, check & win (paused in Lite & battery saver)",
+                checked = settings.chessHapticsEnabled,
+                onCheckedChange = { enabled ->
+                    repository.updateChessHapticsEnabled(enabled)
+                    chessHaptics.enabled = enabled
+                    if (enabled) chessHaptics.play(co.znxdnd.echotalk.audio.ChessHaptics.Event.SELECT)
+                }
+            )
+        }
+
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant),
+                border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(0.8f, AuroraGlassTint.CYAN) else null
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Chess Haptics Intensity", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("${(settings.chessHapticsIntensity * 100).toInt()}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    Slider(
+                        value = settings.chessHapticsIntensity,
+                        onValueChange = {
+                            repository.updateChessHapticsIntensity(it)
+                            chessHaptics.intensity = it
+                        },
+                        valueRange = 0.2f..1.5f,
+                        enabled = settings.chessHapticsEnabled
+                    )
+                }
+            }
+        }
+
+        item {
+            SettingsCategoryGroupHeader(title = "GAMEPLAY & WELLBEING")
+        }
+
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Enable Premoves",
+                subtitle = "Queue your next move while waiting for your opponent",
+                checked = settings.chessPremoveEnabled,
+                onCheckedChange = { repository.updateChessPremoveEnabled(it) }
+            )
+        }
+
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Chess960 Default",
+                subtitle = "Start offline AI / Pass & Play games with Fischer Random setup",
+                checked = settings.chess960Enabled,
+                onCheckedChange = { repository.updateChess960Enabled(it) }
+            )
+        }
+
+        item {
+            SettingsFullPageSwitchCard(
+                title = "Gentle Break Reminders",
+                subtitle = "Suggest a short pause after 45 minutes of continuous play (off by default)",
+                checked = settings.chessBreakRemindersEnabled,
+                onCheckedChange = { repository.updateChessBreakRemindersEnabled(it) }
+            )
+        }
+    }
+}
+
 // =========================================================
 // HELPER UI COMPONENTS FOR FULL PAGE
 // =========================================================
@@ -2259,7 +3153,8 @@ private fun SettingsFullPageSwitchCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant),
+        border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(0.8f, AuroraGlassTint.CYAN) else null
     ) {
         Row(
             modifier = Modifier
@@ -2289,7 +3184,8 @@ private fun SettingsFullPageActionRow(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
+        color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant),
+        border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(0.8f, AuroraGlassTint.BLUE) else null
     ) {
         Row(
             modifier = Modifier

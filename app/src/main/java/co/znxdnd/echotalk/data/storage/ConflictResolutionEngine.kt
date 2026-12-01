@@ -85,25 +85,34 @@ object ConflictResolutionEngine {
         return if (isDriveNewer) drivePrefs else localPrefs
     }
 
+    private fun isExpired(msg: ChatMessage, nowMillis: Long): Boolean {
+        return msg.expiresAtMillis in 1L..nowMillis
+    }
+
     /**
      * Full Conflict Resolution Engine:
      * - Protects offline queue: never deletes unsent local messages in offline_message_queue.
-     * - Union merges message history across all threads.
+     * - Never restores expired DMs (24-hour expiration enforced even across offline backups).
+     * - Union merges message history across all active threads.
      * - Resolves preferences conflict (latest timestamp wins).
      */
     fun resolveDataConflict(
         localData: LocalDataSnapshot,
-        driveData: DriveBackupPayload
+        driveData: DriveBackupPayload,
+        nowMillis: Long = System.currentTimeMillis()
     ): MergeResult {
         Log.i(TAG, "Executing resolveDataConflict with Drive Backup (${driveData.driveFileId})")
 
         // 1. Offline Queue Protection:
         // Never delete un-sent local messages queued in offline_message_queue during a cloud restore.
-        // Preserve and dispatch them first before merging the inbound cloud backup.
-        val preservedOffline = localData.offlineQueue.toList()
+        // Drop any item whose expiration deadline has already elapsed.
+        val preservedOffline = localData.offlineQueue.filterNot { isExpired(it, nowMillis) }
+
+        val activeLocalMessages = localData.messages.filterNot { isExpired(it, nowMillis) }
+        val activeDriveMessages = driveData.chatHistory.values.flatten().filterNot { isExpired(it, nowMillis) }
 
         // 2. Message History (Union Merge by ID) for single list
-        val mergedSingleList = mergeMessageLists(localData.messages, driveData.chatHistory.values.flatten())
+        val mergedSingleList = mergeMessageLists(activeLocalMessages, activeDriveMessages)
 
         // 3. Message History (Union Merge by ID) per thread
         val mergedThreads = mutableMapOf<String, List<ChatMessage>>()
@@ -113,10 +122,12 @@ object ConflictResolutionEngine {
         var updatedCount = 0
 
         for (key in allThreadKeys) {
-            val localThread = localData.chatHistory[key] ?: emptyList()
-            val driveThread = driveData.chatHistory[key] ?: emptyList()
+            val localThread = (localData.chatHistory[key] ?: emptyList()).filterNot { isExpired(it, nowMillis) }
+            val driveThread = (driveData.chatHistory[key] ?: emptyList()).filterNot { isExpired(it, nowMillis) }
             val merged = mergeMessageLists(localThread, driveThread)
-            mergedThreads[key] = merged
+            if (merged.isNotEmpty()) {
+                mergedThreads[key] = merged
+            }
 
             addedCount += (merged.size - localThread.size).coerceAtLeast(0)
             updatedCount += merged.count { m ->

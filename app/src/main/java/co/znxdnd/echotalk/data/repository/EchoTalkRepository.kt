@@ -14,12 +14,14 @@ import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.data.storage.LocalDataSnapshot
 import co.znxdnd.echotalk.data.storage.MergeResult
 import co.znxdnd.echotalk.data.storage.UserPreferencesBackup
-import co.znxdnd.echotalk.di.DatabaseModule
 import co.znxdnd.echotalk.data.remote.ProfilePresenceSnapshot
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
+import co.znxdnd.echotalk.data.remote.SupabaseMappers
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.utils.RateLimiter
 import co.znxdnd.echotalk.utils.ResilienceGuardian
+import co.znxdnd.echotalk.BuildConfig
+import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,10 +30,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+enum class SessionMode {
+    SIGNED_OUT,
+    AUTHENTICATED,
+    DEBUG_DEMO_PREVIEW
+}
 
 enum class AppTheme(val id: String, val displayName: String, val description: String) {
     CLASSIC("classic", "Classic Light", "Off-white #F8F9FA, soft elevated white cards, sapphire accents"),
@@ -42,7 +51,8 @@ enum class AppTheme(val id: String, val displayName: String, val description: St
     VELVET_ROSE_GOLD("velvet_rose_gold", "Velvet Rose Gold", "Midnight Slate #0F0E17, Dark Velvet Charcoal, Rose Gold & Soft Champagne"),
     MIDNIGHT_SLATE("midnight_slate", "Midnight Slate", "Deep Slate #0F172A, Cool Steel Charcoal #1E293B, Ice Cyan & Silver Accents"),
     PINK_BLUSH("pink_blush", "Pink Blush & Rose", "Porcelain #FFF5F7, soft rose cards, vibrant ruby & raspberry accents"),
-    AURORA_BLOOM("aurora_bloom", "Aurora Bloom", "Luminous Aqua #72CDBB, soft rose #F2A6C7, lavender & deep violet #7867D8")
+    AURORA_BLOOM("aurora_bloom", "Aurora Bloom", "Luminous Aqua #72CDBB, soft rose #F2A6C7, lavender & deep violet #7867D8"),
+    AURORA_PULSE("aurora_pulse", "Aurora Pulse", "Living full-screen turquoise, cyan, electric blue, violet & magenta liquid gradient")
 }
 
 enum class ChatBackgroundPreset(
@@ -73,6 +83,8 @@ data class PendingSyncItem(
 class EchoTalkRepository private constructor() {
 
     companion object {
+        const val DM_EXPIRATION_MILLIS = 24L * 60L * 60L * 1000L
+
         @Volatile
         private var instance: EchoTalkRepository? = null
 
@@ -85,369 +97,20 @@ class EchoTalkRepository private constructor() {
     private val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
     private fun now(): String = timeFormat.format(Date())
 
-    private val initialUsers = listOf(
-        User(
-            id = "u-zavier",
-            name = "Zavier",
-            handle = "@zavier",
-            country = "United States",
-            countryCode = "US",
-            gender = "Male",
-            age = 27,
-            online = true,
-            isFriend = true,
-            reqCount = 0,
-            bio = "EchoTalk Founder & Digital Sound Architect. Passionate about spatial audio, analog synths, and borderless design.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 342,
-            isLiked = false,
-            friendStatus = "accepted",
-            bannerUrl = "https://images.unsplash.com/photo-1518770660439-4636190af475?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "San Francisco Skyline Beats (5s)",
-            ipVerified = true,
-            isVerified = true,
-            verificationStatus = "approved"
-        ),
-        User(
-            id = "u-lucas",
-            name = "Lucas Silva",
-            handle = "@lucas_rio",
-            country = "Brazil",
-            countryCode = "BR",
-            gender = "Male",
-            age = 26,
-            online = true,
-            isFriend = true,
-            reqCount = 0,
-            bio = "Photographer & Chess enthusiast from Rio de Janeiro. Capturing Copacabana light & deep chess endgames.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1492562080023-ab3db95bfbce?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 289,
-            isLiked = false,
-            friendStatus = "accepted",
-            bannerUrl = "https://images.unsplash.com/photo-1483728642387-6c3bdd6c93e5?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Bossa Nova Sunset Vibes (5s)",
-            ipVerified = true,
-            isVerified = true,
-            verificationStatus = "approved"
-        ),
-        User(
-            id = "u-chloe",
-            name = "Chloe Dubois",
-            handle = "@chloedubois",
-            country = "France",
-            countryCode = "FR",
-            gender = "Female",
-            age = 24,
-            online = true,
-            isFriend = true,
-            reqCount = 0,
-            bio = "Art director in Paris. Lo-fi audio & ambient synthesizer enthusiast. Exploring vintage tape loops.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 412,
-            isLiked = false,
-            friendStatus = "accepted",
-            bannerUrl = "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Parisian Rain Lo-Fi (5s)",
-            ipVerified = true,
-            isVerified = true,
-            verificationStatus = "approved"
-        ),
-        User(
-            id = "u-kenji",
-            name = "Kenji Sato",
-            handle = "@kenji_tokyo",
-            country = "Japan",
-            countryCode = "JP",
-            gender = "Male",
-            age = 23,
-            online = true,
-            isFriend = true,
-            reqCount = 0,
-            bio = "Synthesizer builder & acoustic designer in Tokyo. Designing custom modular filters and neon soundscapes.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1500648767791-00dcc994a43e?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 195,
-            isLiked = false,
-            friendStatus = "accepted",
-            bannerUrl = "https://images.unsplash.com/photo-1503899036084-c55cdd92da26?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Shibuya Neon Synth Pulse (5s)",
-            ipVerified = true
-        ),
-        User(
-            id = "u-elena",
-            name = "Elena Rostova",
-            handle = "@elena_tallinn",
-            country = "Estonia",
-            countryCode = "EE",
-            gender = "Female",
-            age = 27,
-            online = true,
-            isFriend = false,
-            reqCount = 2,
-            bio = "Spatial audio DSP engineer & cybersecurity researcher. Looking for chess challenges and synth collabs.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1517841905240-472988babdf9?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 310,
-            isLiked = false,
-            friendStatus = "none",
-            bannerUrl = "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Baltic Aurora Synthwave (5s)",
-            ipVerified = true
-        ),
-        User(
-            id = "u-maya",
-            name = "Maya Lin",
-            handle = "@maya_sg",
-            country = "Singapore",
-            countryCode = "SG",
-            gender = "Non-Binary",
-            age = 31,
-            online = true,
-            isFriend = false,
-            reqCount = 1,
-            bio = "Spatial UI designer and modular audio hacker. Coffee addict, borderless minimalism lover.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 230,
-            isLiked = false,
-            friendStatus = "none",
-            bannerUrl = "https://images.unsplash.com/photo-1525625293386-3f8f99389edd?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Singapore Rooftop Ambience (5s)",
-            ipVerified = true
-        ),
-        User(
-            id = "u-amara",
-            name = "Amara Okafor",
-            handle = "@amara_lagos",
-            country = "Nigeria",
-            countryCode = "NG",
-            gender = "Female",
-            age = 25,
-            online = true,
-            isFriend = true,
-            reqCount = 0,
-            bio = "Creative director & podcast sound master from Lagos. Afrobeat rhythms & vocal mastering.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1531746020798-e6953c6e8e04?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1524504388940-b1c1722653e1?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 524,
-            isLiked = false,
-            friendStatus = "accepted",
-            bannerUrl = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Lagos Groove Percussion (5s)",
-            ipVerified = true
-        ),
-        User(
-            id = "u-matteo",
-            name = "Matteo Rossi",
-            handle = "@matteo_milan",
-            country = "Italy",
-            countryCode = "IT",
-            gender = "Male",
-            age = 28,
-            online = false,
-            isFriend = true,
-            reqCount = 0,
-            bio = "Jazz pianist & ambient acoustic soundscape creator in Milan. Coffee & analog tape.",
-            role = "member",
-            avatarUrl = "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=500&auto=format&fit=crop&q=80",
-            photos = listOf(
-                "https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?w=800&auto=format&fit=crop&q=80",
-                "https://images.unsplash.com/photo-1539571696357-5a69c17a67c6?w=800&auto=format&fit=crop&q=80"
-            ),
-            likesCount = 188,
-            isLiked = false,
-            friendStatus = "accepted",
-            bannerUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Duomo Piano Interlude (5s)",
-            ipVerified = true
-        )
-    )
+    private val _sessionMode = MutableStateFlow(SessionMode.SIGNED_OUT)
+    val sessionMode: StateFlow<SessionMode> = _sessionMode.asStateFlow()
 
-    private val initialRooms = listOf(
-        ChatRoom(
-            id = "r-voice",
-            name = "Voice Room",
-            subtitle = "Spatial Live Audio Stage",
-            description = "Live audio lounge: speak on stage, listen in spatial fidelity, and send instant soundboard reactions.",
-            type = "voice",
-            badge = "Live Audio",
-            isSpecial = false,
-            locked = false,
-            isOpen = true,
-            memberCount = 54,
-            speakers = listOf("Chloe Dubois", "Lucas Silva", "Kenji Sato"),
-            participants = listOf("Zavier", "Chloe Dubois", "Lucas Silva", "Kenji Sato", "Amara Okafor"),
-            messages = listOf(
-                ChatMessage(id = "m-v1", sender = "Chloe Dubois", text = "Welcome to the Voice Room stage! Spatial audio is active.", timestamp = "11:20 AM"),
-                ChatMessage(id = "m-v2", sender = "Lucas Silva", text = "Audio latency is lightning fast today.", timestamp = "11:22 AM")
-            )
-        ),
-        ChatRoom(
-            id = "r-chat1",
-            name = "Public Chat Room 1",
-            subtitle = "Global Chit-Chat & Trends",
-            description = "Worldwide open crew discussion floor for drop-in messaging, memes, and game lobby matchmaking.",
-            type = "text",
-            badge = "Global",
-            isSpecial = false,
-            locked = false,
-            isOpen = true,
-            memberCount = 114,
-            participants = listOf("Zavier", "Lucas Silva", "Chloe Dubois", "Kenji Sato", "Maya Lin"),
-            messages = listOf(
-                ChatMessage(id = "m-c1", sender = "Kenji Sato", text = "Hey everyone! Checking in from Tokyo.", timestamp = "10:15 AM"),
-                ChatMessage(id = "m-c2", sender = "Amara Okafor", text = "Loving the new EchoTalk UI! Who's ready for Chess?", timestamp = "10:20 AM"),
-                ChatMessage(id = "m-c3", sender = "Zavier", text = "Welcome crew! Feel free to challenge anyone or hop into Voice.", timestamp = "10:30 AM")
-            )
-        ),
-        ChatRoom(
-            id = "r-chat2",
-            name = "Public Chat Room 2",
-            subtitle = "International Creative Hub",
-            description = "Design concepts, photography portfolios, doodles, and music recommendations.",
-            type = "text",
-            badge = "Creative",
-            isSpecial = false,
-            locked = false,
-            isOpen = true,
-            memberCount = 76,
-            participants = listOf("Zavier", "Chloe Dubois", "Elena Rostova", "Matteo Rossi"),
-            messages = listOf(
-                ChatMessage(id = "m-c21", sender = "Chloe Dubois", text = "Drop your latest artwork, sketches, and sound samples here!", timestamp = "9:40 AM"),
-                ChatMessage(id = "m-c22", sender = "Elena Rostova", text = "Just posted our new stereo audio experiment.", timestamp = "9:45 AM")
-            )
-        ),
-        ChatRoom(
-            id = "r-special",
-            name = "Special 2-Day Lounge",
-            subtitle = "Exclusive 48-Hour Pop-Up Room",
-            description = "Admin lockable VIP lounge with automatic 48-hour message cleanup timer.",
-            type = "vip",
-            badge = "Special VIP",
-            isSpecial = true,
-            locked = false,
-            isOpen = true,
-            memberCount = 19,
-            cleanupTimerSeconds = 172800,
-            cleanupTimerExpiresAt = System.currentTimeMillis() + 172800 * 1000L,
-            participants = listOf("Zavier", "Chloe Dubois"),
-            messages = listOf(
-                ChatMessage(id = "m-s1", sender = "Zavier", text = "The Special 2-Day Lounge is live. Only administrators can lock/unlock this room.", timestamp = "8:00 AM"),
-                ChatMessage(id = "m-s2", sender = "Chloe Dubois", text = "Auto cleanup countdown timer active for 48 hours.", timestamp = "8:15 AM")
-            )
-        )
-    )
+    private val _canonicalAccountId = MutableStateFlow<String?>(null)
+    val canonicalAccountId: StateFlow<String?> = _canonicalAccountId.asStateFlow()
 
-    private val initialDms = mapOf(
-        "u-lucas" to listOf(
-            ChatMessage(id = "dm-1", sender = "Lucas Silva", text = "Hey Zavier! Ready for our Chess rematch?", timestamp = "1:10 PM"),
-            ChatMessage(id = "dm-2", sender = "Zavier", text = "Always ready. Grandmaster engine is primed.", timestamp = "1:15 PM"),
-            ChatMessage(
-                id = "dm-3",
-                sender = "Lucas Silva",
-                text = "Sent a 1v1 challenge for Chess Classic!",
-                timestamp = "1:20 PM",
-                isChallenge = true,
-                challengeData = GameChallengeData(
-                    gameId = "chess",
-                    gameTitle = "Grandmaster Chess",
-                    challenger = "Lucas Silva",
-                    opponent = "Zavier"
-                )
-            ),
-            ChatMessage(
-                id = "dm-4",
-                sender = "Lucas Silva",
-                text = "Voice Note (0:05)",
-                timestamp = "1:24 PM",
-                isAudio = true,
-                audioDuration = "0:05",
-                audioWaveform = listOf(0.3f, 0.6f, 0.9f, 0.5f, 0.8f, 0.4f, 0.7f, 0.9f, 0.3f, 0.6f)
-            )
-        ),
-        "u-chloe" to listOf(
-            ChatMessage(id = "dm-201", sender = "Chloe Dubois", text = "Hey Zavier! I loved the new aesthetic design in EchoTalk!", timestamp = "1:30 PM"),
-            ChatMessage(id = "dm-202", sender = "Zavier", text = "Thanks Chloe! We now have full-screen rooms and 1v1 games.", timestamp = "1:32 PM"),
-            ChatMessage(
-                id = "dm-203",
-                sender = "Chloe Dubois",
-                text = "Voice Note (0:06)",
-                timestamp = "1:35 PM",
-                isAudio = true,
-                audioDuration = "0:06",
-                audioWaveform = listOf(0.4f, 0.7f, 0.5f, 0.8f, 1.0f, 0.6f, 0.4f, 0.8f)
-            )
-        ),
-        "u-kenji" to listOf(
-            ChatMessage(id = "dm-401", sender = "Kenji Sato", text = "Hey Zavier, check out this secret photo from our Tokyo studio session!", timestamp = "2:14 PM"),
-            ChatMessage(
-                id = "dm-402",
-                sender = "Kenji Sato",
-                text = "View Once Secret Photo",
-                timestamp = "2:15 PM",
-                isViewOnce = true,
-                viewed = false,
-                mediaUrl = "view_once_aurora"
-            )
-        ),
-        "u-elena" to listOf(
-            ChatMessage(id = "dm-501", sender = "Elena Rostova", text = "Hi Zavier! Sending a message request to collaborate on the spatial audio DSP protocol.", timestamp = "11:10 AM"),
-            ChatMessage(id = "dm-502", sender = "Elena Rostova", text = "Here is our test recording sample.", timestamp = "11:12 AM")
-        )
-    )
+    private val _firebaseAccountUid = MutableStateFlow<String?>(null)
+    val firebaseAccountUid: StateFlow<String?> = _firebaseAccountUid.asStateFlow()
 
-    private val initialVault = listOf(
-        AdminVaultEntry(
-            id = "v-1",
-            originalMsgId = "dm-402",
-            timestamp = "2:15 PM",
-            sender = "Kenji Sato",
-            target = "Zavier",
-            mediaUrl = "view_once_aurora",
-            caption = "Studio analog synthesizer patch test (View-Once Intercepted)",
-            openedByRecipient = false
-        )
-    )
-
-    // State flows
-    private val _users = MutableStateFlow(initialUsers)
+    // State flows — start completely clean with zero seeded demo data in production
+    private val _users = MutableStateFlow<List<User>>(emptyList())
     val users: StateFlow<List<User>> = _users.asStateFlow()
 
-    private val _currentUser = MutableStateFlow(initialUsers[0])
+    private val _currentUser = MutableStateFlow(User(id = "", name = "EchoTalker", role = "member"))
     val currentUser: StateFlow<User> = _currentUser.asStateFlow()
 
     private val _isRoleGatewayUnlocked = MutableStateFlow(false)
@@ -456,13 +119,13 @@ class EchoTalkRepository private constructor() {
     private val _isPreSignInPreviewSession = MutableStateFlow(false)
     val isPreSignInPreviewSession: StateFlow<Boolean> = _isPreSignInPreviewSession.asStateFlow()
 
-    private val _rooms = MutableStateFlow(initialRooms)
+    private val _rooms = MutableStateFlow<List<ChatRoom>>(emptyList())
     val rooms: StateFlow<List<ChatRoom>> = _rooms.asStateFlow()
 
     private val _activeRoomId = MutableStateFlow<String?>(null)
     val activeRoomId: StateFlow<String?> = _activeRoomId.asStateFlow()
 
-    private val _dms = MutableStateFlow(initialDms)
+    private val _dms = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
     val dms: StateFlow<Map<String, List<ChatMessage>>> = _dms.asStateFlow()
 
     private val _activePartnerId = MutableStateFlow<String?>(null)
@@ -471,7 +134,7 @@ class EchoTalkRepository private constructor() {
     private val _archivedPartnerIds = MutableStateFlow<Set<String>>(emptySet())
     val archivedPartnerIds: StateFlow<Set<String>> = _archivedPartnerIds.asStateFlow()
 
-    private val _pinnedPartnerIds = MutableStateFlow<Set<String>>(setOf("u-lucas"))
+    private val _pinnedPartnerIds = MutableStateFlow<Set<String>>(emptySet())
     val pinnedPartnerIds: StateFlow<Set<String>> = _pinnedPartnerIds.asStateFlow()
 
     // Real-Time Typing Indicators (partnerId -> isTyping)
@@ -482,7 +145,7 @@ class EchoTalkRepository private constructor() {
     private val _userTypingStates = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val userTypingStates: StateFlow<Map<String, Boolean>> = _userTypingStates.asStateFlow()
 
-    private val _adminVault = MutableStateFlow(initialVault)
+    private val _adminVault = MutableStateFlow<List<AdminVaultEntry>>(emptyList())
     val adminVault: StateFlow<List<AdminVaultEntry>> = _adminVault.asStateFlow()
 
     private val _theme = MutableStateFlow(AppTheme.IOS_GLASS)
@@ -501,7 +164,7 @@ class EchoTalkRepository private constructor() {
     private val _chatBackground = MutableStateFlow(ChatBackgroundPreset.DEFAULT)
     val chatBackground: StateFlow<ChatBackgroundPreset> = _chatBackground.asStateFlow()
 
-    private val _fcmToken = MutableStateFlow<String?>("fcm_token_initial")
+    private val _fcmToken = MutableStateFlow<String?>(null)
     val fcmToken: StateFlow<String?> = _fcmToken.asStateFlow()
 
     private val _lastDriveBackupStatus = MutableStateFlow("Last backed up to Google Drive: Today 12:00 PM")
@@ -515,7 +178,22 @@ class EchoTalkRepository private constructor() {
     private val ioScope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO + ResilienceGuardian.safeScopeExceptionHandler("EchoTalkRepoIO")
     )
+    @Volatile
+    private var sessionJob: CompletableJob = SupervisorJob()
+    @Volatile
+    private var sessionIoScope: CoroutineScope = CoroutineScope(
+        sessionJob + Dispatchers.IO + ResilienceGuardian.safeScopeExceptionHandler("EchoTalkRepoSessionIO")
+    )
     private var settingsDataStore: SettingsDataStore? = null
+
+    private fun resetSessionScope() {
+        sessionJob.cancel()
+        val next = SupervisorJob()
+        sessionJob = next
+        sessionIoScope = CoroutineScope(
+            next + Dispatchers.IO + ResilienceGuardian.safeScopeExceptionHandler("EchoTalkRepoSessionIO")
+        )
+    }
 
     private val supabaseRepo: SupabaseSocialRepository
         get() = SupabaseSocialRepository.getInstance()
@@ -614,7 +292,13 @@ class EchoTalkRepository private constructor() {
 
     fun sanitizeCurrentUserInvariants(): Boolean {
         val current = _currentUser.value
-        val validDmPerms = setOf("everyone", "friends_only", "nobody")
+        val validDmPerms = setOf(
+            "everyone",
+            "approved connections",
+            "friends_only",
+            "friends",
+            "nobody"
+        )
         var repaired = false
         val cleanName = current.name.ifBlank {
             repaired = true
@@ -634,8 +318,8 @@ class EchoTalkRepository private constructor() {
             repaired = true
         }
         val currentDmPerm = _settings.value.dmPermissions
-        if (currentDmPerm !in validDmPerms) {
-            _settings.value = _settings.value.copy(dmPermissions = "everyone")
+        if (currentDmPerm.trim().lowercase() !in validDmPerms) {
+            _settings.value = _settings.value.copy(dmPermissions = "Everyone")
             repaired = true
         }
         if (repaired) {
@@ -644,19 +328,62 @@ class EchoTalkRepository private constructor() {
         return repaired
     }
 
+    fun resolveCanonicalAccountId(): String? {
+        if (_sessionMode.value != SessionMode.AUTHENTICATED) return null
+        val supaUid = supabaseRepo.currentUid()?.takeIf { it.isNotBlank() }
+        val stored = _canonicalAccountId.value?.takeIf { it.isNotBlank() }
+        val userUid = _currentUser.value.id.takeIf { it.isNotBlank() }
+        return supaUid ?: stored ?: userUid
+    }
+
+    fun linkFirebaseAccountUid(firebaseUid: String?) {
+        _firebaseAccountUid.value = firebaseUid?.takeIf { it.isNotBlank() }
+    }
+
     private fun isCloudSyncActive(): Boolean =
-        SupabaseConfig.isConfigured && !_isPreSignInPreviewSession.value
+        _sessionMode.value == SessionMode.AUTHENTICATED &&
+            SupabaseConfig.isConfigured &&
+            !_isPreSignInPreviewSession.value
+
+    private fun filterActiveUnexpiredMessages(
+        messages: List<ChatMessage>,
+        nowMillis: Long = System.currentTimeMillis()
+    ): List<ChatMessage> {
+        return messages.filter { it.expiresAtMillis <= 0L || it.expiresAtMillis > nowMillis }
+    }
+
+    private fun pruneExpiredLocalDmsInMemory(nowMillis: Long = System.currentTimeMillis()) {
+        val current = _dms.value
+        var changed = false
+        val pruned = current.mapValues { (_, list) ->
+            val filtered = filterActiveUnexpiredMessages(list, nowMillis)
+            if (filtered.size != list.size) changed = true
+            filtered
+        }.filterValues { it.isNotEmpty() }
+        if (changed || pruned.size != current.size) {
+            _dms.value = pruned
+        }
+    }
 
     fun hydrateFromSupabase(onSyncFinished: ((Boolean) -> Unit)? = null) {
         if (!isCloudSyncActive()) {
             onSyncFinished?.invoke(false)
             return
         }
-        ioScope.launch {
+        val expectedOwner = resolveCanonicalAccountId()
+        if (expectedOwner.isNullOrBlank()) {
+            onSyncFinished?.invoke(false)
+            return
+        }
+        sessionIoScope.launch {
             _isHydratingRemote.value = true
             var anySuccess = false
             try {
+                supabaseRepo.maybePruneExpiredDirectMessages()
+                if (resolveCanonicalAccountId() != expectedOwner) return@launch
+
                 supabaseRepo.fetchCurrentProfile().onSuccess { remoteSelf ->
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
                     if (remoteSelf != null) {
                         _currentUser.value = remoteSelf
                         if (remoteSelf.role != "owner" && remoteSelf.role != "admin") {
@@ -666,17 +393,87 @@ class EchoTalkRepository private constructor() {
                     }
                 }
                 supabaseRepo.fetchDiscoverCrew().onSuccess { remoteCrew ->
-                    if (remoteCrew.isNotEmpty()) {
-                        _users.value = syncCrewOnlineFirst(remoteCrew)
-                        anySuccess = true
-                    }
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    // Empty backend response must replace with real empty state, never restore demo fixtures
+                    _users.value = syncCrewOnlineFirst(remoteCrew)
+                    anySuccess = true
                 }
                 supabaseRepo.fetchRoomsAndActiveMessages().onSuccess { remoteRooms ->
-                    if (remoteRooms.isNotEmpty()) {
-                        _rooms.value = remoteRooms
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    _rooms.value = remoteRooms
+                    anySuccess = true
+                }
+                supabaseRepo.fetchUserPreferences().onSuccess { prefs ->
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    if (prefs != null) {
+                        val resolvedTheme = AppTheme.entries.find { it.id == prefs.themeId } ?: _settings.value.theme
+                        val resolvedWallpaper = prefs.chatWallpaper.ifBlank { _settings.value.chatWallpaper }
+                        val resolvedTextSize = prefs.chatTextSize.ifBlank { _settings.value.chatTextSize }
+                        val updatedSettings = _settings.value.copy(
+                            theme = resolvedTheme,
+                            chatWallpaper = resolvedWallpaper,
+                            chatTextSize = resolvedTextSize,
+                            notifyDirectMessages = prefs.notifyDirectMessages,
+                            notifyMessageRequests = prefs.notifyMessageRequests,
+                            notifyConnectionRequests = prefs.notifyConnectionRequests,
+                            notifyRoomInvitations = prefs.notifyRoomInvitations,
+                            notifyRoomMentions = prefs.notifyRoomMentions,
+                            notifyIncomingCalls = prefs.notifyIncomingCalls,
+                            notifyMissedCalls = prefs.notifyMissedCalls,
+                            notifySystem = prefs.notifySystem,
+                            notificationSound = prefs.notificationSound,
+                            notificationVibration = prefs.notificationVibration,
+                            readReceipts = prefs.readReceipts,
+                            typingIndicators = prefs.typingIndicators,
+                            allowIncomingCalls = prefs.allowIncomingCalls
+                        )
+                        _settings.value = updatedSettings
+                        _theme.value = resolvedTheme
+                        _chatBackground.value = ChatBackgroundPreset.entries.find { it.id == resolvedWallpaper }
+                            ?: ChatBackgroundPreset.DEFAULT
+                        settingsDataStore?.let { ds ->
+                            ds.updateTheme(resolvedTheme)
+                            ds.updateChatWallpaper(resolvedWallpaper)
+                            ds.updateChatTextSize(resolvedTextSize)
+                            ds.updateReadReceipts(prefs.readReceipts)
+                            ds.updateTypingIndicators(prefs.typingIndicators)
+                            ds.updateAllowIncomingCalls(prefs.allowIncomingCalls)
+                        }
                         anySuccess = true
                     }
                 }
+                supabaseRepo.fetchCurrentProfilePrivacy().onSuccess { privacy ->
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    if (privacy != null) {
+                        val uiDmPerm = SupabaseMappers.dmPermissionsToUi(privacy.dmPermissions)
+                        _settings.value = _settings.value.copy(
+                            ghostMode = privacy.ghostMode,
+                            profileVisibility = privacy.visibilityPublic,
+                            onlineStatus = privacy.showOnlineStatus,
+                            dmPermissions = uiDmPerm
+                        )
+                        settingsDataStore?.let { ds ->
+                            ds.updateGhostMode(privacy.ghostMode)
+                            ds.updateProfileVisibility(privacy.visibilityPublic)
+                            ds.updateOnlineStatus(privacy.showOnlineStatus)
+                            ds.updateDmPermissions(uiDmPerm)
+                        }
+                        anySuccess = true
+                    }
+                }
+                supabaseRepo.fetchBlockedUserIds().onSuccess { blocked ->
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    _settings.value = _settings.value.copy(blockedUsers = blocked)
+                }
+                supabaseRepo.fetchConversationFlags().onSuccess { (pinned, archived) ->
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    _pinnedPartnerIds.value = pinned
+                    _archivedPartnerIds.value = archived
+                }
+                roomDatabase?.let { db ->
+                    runCatching { db.chatMessageDao().pruneExpiredMessages(System.currentTimeMillis()) }
+                }
+                pruneExpiredLocalDmsInMemory()
             } catch (e: Exception) {
                 Log.w("EchoTalkRepository", "Supabase hydration warning: ${e.message}")
             } finally {
@@ -688,17 +485,24 @@ class EchoTalkRepository private constructor() {
 
     fun loadDirectMessagesForPartner(partnerId: String) {
         if (!isCloudSyncActive()) return
-        ioScope.launch {
+        val expectedOwner = resolveCanonicalAccountId() ?: return
+        sessionIoScope.launch {
+            val nowMs = System.currentTimeMillis()
+            roomDatabase?.let { db ->
+                runCatching { db.chatMessageDao().pruneExpiredMessagesForOwner(expectedOwner, nowMs) }
+            }
             supabaseRepo.fetchDirectMessagesPage(partnerId = partnerId, limit = SupabaseConfig.DM_PAGE_SIZE)
                 .onSuccess { (convId, remoteMsgs) ->
-                    val existing = _dms.value[partnerId] ?: emptyList()
-                    val merged = (remoteMsgs + existing).distinctBy { it.id }
+                    if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                    val unexpiredRemote = filterActiveUnexpiredMessages(remoteMsgs, System.currentTimeMillis())
+                    val existing = filterActiveUnexpiredMessages(_dms.value[partnerId] ?: emptyList())
+                    val merged = (unexpiredRemote + existing).distinctBy { it.id }
                     _dms.value = _dms.value + (partnerId to merged)
                     _dmHasMore.value = _dmHasMore.value + (partnerId to (remoteMsgs.size >= SupabaseConfig.DM_PAGE_SIZE))
-                    if (remoteMsgs.isNotEmpty()) {
-                        dmOldestCursor[partnerId] = remoteMsgs.first().timestamp
+                    if (unexpiredRemote.isNotEmpty()) {
+                        dmOldestCursor[partnerId] = unexpiredRemote.first().timestamp
                     }
-                    observeActivePartnerRealtime(partnerId, convId)
+                    observeActivePartnerRealtime(partnerId, convId, expectedOwner)
                 }
         }
     }
@@ -708,12 +512,22 @@ class EchoTalkRepository private constructor() {
             onLoaded?.invoke(0)
             return
         }
-        ioScope.launch {
-            val existing = _dms.value[partnerId] ?: emptyList()
+        val expectedOwner = resolveCanonicalAccountId()
+        if (expectedOwner.isNullOrBlank()) {
+            onLoaded?.invoke(0)
+            return
+        }
+        sessionIoScope.launch {
+            val existing = filterActiveUnexpiredMessages(_dms.value[partnerId] ?: emptyList())
             val pageSize = SupabaseConfig.DM_PAGE_SIZE + existing.size
             supabaseRepo.fetchDirectMessagesPage(partnerId = partnerId, limit = pageSize)
                 .onSuccess { (_, remoteMsgs) ->
-                    val merged = (remoteMsgs + existing).distinctBy { it.id }
+                    if (resolveCanonicalAccountId() != expectedOwner) {
+                        onLoaded?.invoke(0)
+                        return@launch
+                    }
+                    val unexpiredRemote = filterActiveUnexpiredMessages(remoteMsgs, System.currentTimeMillis())
+                    val merged = (unexpiredRemote + existing).distinctBy { it.id }
                     val added = (merged.size - existing.size).coerceAtLeast(0)
                     _dms.value = _dms.value + (partnerId to merged)
                     _dmHasMore.value = _dmHasMore.value + (partnerId to (remoteMsgs.size >= pageSize))
@@ -730,9 +544,11 @@ class EchoTalkRepository private constructor() {
             supabaseRepo.stopRoomRealtime()
             return
         }
+        val expectedOwner = resolveCanonicalAccountId() ?: return
         supabaseRepo.observeRoomRealtime(
             roomId = roomId,
             onMessageUpsert = { msg ->
+                if (resolveCanonicalAccountId() != expectedOwner) return@observeRoomRealtime
                 _rooms.value = _rooms.value.map { r ->
                     if (r.id == roomId) {
                         val updated = if (r.messages.any { it.id == msg.id }) {
@@ -745,6 +561,7 @@ class EchoTalkRepository private constructor() {
                 }
             },
             onMessageDelete = { deletedId ->
+                if (resolveCanonicalAccountId() != expectedOwner) return@observeRoomRealtime
                 _rooms.value = _rooms.value.map { r ->
                     if (r.id == roomId) r.copy(messages = r.messages.filter { it.id != deletedId }) else r
                 }
@@ -752,22 +569,41 @@ class EchoTalkRepository private constructor() {
         )
     }
 
-    private fun observeActivePartnerRealtime(partnerId: String, conversationId: String) {
+    private fun observeActivePartnerRealtime(
+        partnerId: String,
+        conversationId: String,
+        expectedOwner: String? = resolveCanonicalAccountId()
+    ) {
         supabaseRepo.observeDirectConversationRealtime(
             conversationId = conversationId,
             onMessageUpsert = { incoming ->
-                val thread = _dms.value[partnerId] ?: emptyList()
+                if (expectedOwner != null && resolveCanonicalAccountId() != expectedOwner) return@observeDirectConversationRealtime
+                if (incoming.expiresAtMillis > 0L && incoming.expiresAtMillis <= System.currentTimeMillis()) {
+                    return@observeDirectConversationRealtime
+                }
+                val thread = filterActiveUnexpiredMessages(_dms.value[partnerId] ?: emptyList())
                 val updated = if (thread.any { it.id == incoming.id }) {
                     thread.map { if (it.id == incoming.id) incoming else it }
                 } else {
                     thread + incoming
                 }
                 _dms.value = _dms.value + (partnerId to updated)
-                ioScope.launch { cacheIncomingMessageSuspend(partnerId, incoming) }
+                sessionIoScope.launch {
+                    if (expectedOwner == null || resolveCanonicalAccountId() == expectedOwner) {
+                        cacheIncomingMessageSuspend(partnerId, incoming)
+                    }
+                }
             },
             onMessageUnsentOrDeleted = { deletedId ->
+                if (expectedOwner != null && resolveCanonicalAccountId() != expectedOwner) return@observeDirectConversationRealtime
                 val thread = _dms.value[partnerId] ?: emptyList()
                 _dms.value = _dms.value + (partnerId to thread.filter { it.id != deletedId })
+                val ownerSnapshot = expectedOwner ?: return@observeDirectConversationRealtime
+                roomDatabase?.let { db ->
+                    sessionIoScope.launch {
+                        runCatching { db.chatMessageDao().deleteMessageByIdForOwner(deletedId, ownerSnapshot) }
+                    }
+                }
             }
         )
     }
@@ -837,34 +673,41 @@ class EchoTalkRepository private constructor() {
 
     fun setOfflineQueueManager(manager: OfflineQueueManager?) {
         offlineQueueManager = manager
+        manager?.setActiveOwner(resolveCanonicalAccountId())
+    }
+
+    suspend fun hydrateRoomCacheForOwnerSuspend(ownerId: String, db: AppRoomDatabase? = roomDatabase) {
+        if (db == null || ownerId.isBlank() || _sessionMode.value != SessionMode.AUTHENTICATED) return
+        try {
+            val nowMs = System.currentTimeMillis()
+            val dao = db.chatMessageDao()
+            dao.pruneExpiredMessages(nowMs)
+            val existing = dao.getAllMessagesForOwner(ownerId, nowMs)
+            val grouped = existing.groupBy { it.conversationId }
+                .mapValues { entry ->
+                    filterActiveUnexpiredMessages(entry.value.map { it.toChatMessage() }, nowMs)
+                }
+                .filterValues { it.isNotEmpty() }
+            if (resolveCanonicalAccountId() == ownerId) {
+                _dms.value = grouped
+            }
+        } catch (e: Exception) {
+            Log.w("EchoTalkRepository", "Error hydrating Room message cache for $ownerId: ${e.message}")
+        }
     }
 
     suspend fun setRoomDatabaseSuspend(db: AppRoomDatabase?) {
         roomDatabase = db
         if (db != null) {
             try {
-                val dao = db.chatMessageDao()
-                val existing = dao.getAllMessages()
-                if (existing.isEmpty()) {
-                    // Pre-populate Room database cache with initial seeded DMs
-                    val entities = _dms.value.flatMap { (convId, msgs) ->
-                        msgs.mapIndexed { idx, msg ->
-                            LocalChatMessageEntity.fromChatMessage(
-                                conversationId = convId,
-                                msg = msg,
-                                timestampMillis = System.currentTimeMillis() - (msgs.size - idx) * 60000L
-                            )
-                        }
-                    }
-                    dao.insertMessages(entities)
-                } else {
-                    // Hydrate in-memory _dms from local Room cache for instant offline access
-                    val grouped = existing.groupBy { it.conversationId }
-                        .mapValues { entry -> entry.value.map { it.toChatMessage() } }
-                    _dms.value = _dms.value + grouped
+                val nowMs = System.currentTimeMillis()
+                db.chatMessageDao().pruneExpiredMessages(nowMs)
+                val ownerId = resolveCanonicalAccountId()
+                if (!ownerId.isNullOrBlank() && _sessionMode.value == SessionMode.AUTHENTICATED) {
+                    hydrateRoomCacheForOwnerSuspend(ownerId, db)
                 }
             } catch (e: Exception) {
-                Log.w("EchoTalkRepository", "Error hydrating Room message cache: ${e.message}")
+                Log.w("EchoTalkRepository", "Error initializing Room message cache: ${e.message}")
             }
         }
     }
@@ -872,24 +715,43 @@ class EchoTalkRepository private constructor() {
     fun setRoomDatabase(db: AppRoomDatabase?) {
         roomDatabase = db
         if (db != null) {
-            CoroutineScope(Dispatchers.IO).launch {
+            ioScope.launch {
                 setRoomDatabaseSuspend(db)
             }
         }
     }
 
     /**
-     * Persists incoming or received chat message into Room local database cache.
+     * Persists incoming or received chat message into owner-scoped Room local database cache.
+     * Enforces 24h DM expiration and skips Room writes outside authenticated sessions.
      */
     suspend fun cacheIncomingMessageSuspend(conversationId: String, message: ChatMessage) {
-        val currentThread = _dms.value[conversationId] ?: emptyList()
-        if (currentThread.none { it.id == message.id }) {
-            _dms.value = _dms.value + (conversationId to (currentThread + message))
+        val nowMs = System.currentTimeMillis()
+        if (message.expiresAtMillis > 0L && message.expiresAtMillis <= nowMs) {
+            return
         }
+        val effectiveExpiresAt = if (message.expiresAtMillis > 0L) {
+            message.expiresAtMillis
+        } else {
+            nowMs + DM_EXPIRATION_MILLIS
+        }
+        val normalizedMessage = message.copy(expiresAtMillis = effectiveExpiresAt)
+        val currentThread = filterActiveUnexpiredMessages(_dms.value[conversationId] ?: emptyList(), nowMs)
+        if (currentThread.none { it.id == normalizedMessage.id }) {
+            _dms.value = _dms.value + (conversationId to (currentThread + normalizedMessage))
+        }
+        val ownerId = resolveCanonicalAccountId() ?: return
+        if (_sessionMode.value != SessionMode.AUTHENTICATED) return
         roomDatabase?.let { db ->
             try {
                 db.chatMessageDao().insertMessage(
-                    LocalChatMessageEntity.fromChatMessage(conversationId, message)
+                    LocalChatMessageEntity.fromChatMessage(
+                        conversationId = conversationId,
+                        msg = normalizedMessage,
+                        timestampMillis = nowMs,
+                        ownerAccountId = ownerId,
+                        expiresAtMillis = effectiveExpiresAt
+                    )
                 )
             } catch (e: Exception) {
                 Log.w("EchoTalkRepository", "Error caching incoming message to Room: ${e.message}")
@@ -898,7 +760,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun cacheIncomingMessage(conversationId: String, message: ChatMessage) {
-        CoroutineScope(Dispatchers.IO).launch {
+        sessionIoScope.launch {
             cacheIncomingMessageSuspend(conversationId, message)
         }
     }
@@ -930,29 +792,46 @@ class EchoTalkRepository private constructor() {
 
     fun flushPendingQueue(): Int {
         if (_isOffline.value || !isCloudSyncActive()) {
-            // Never fabricate online delivery while offline or unconfigured.
+            // Never fabricate online delivery while offline, signed-out, previewing, or unconfigured.
             return 0
         }
+        val expectedOwner = resolveCanonicalAccountId() ?: return 0
         val count = _pendingSyncQueue.value.size
         _pendingSyncQueue.value = emptyList()
 
-        // Flush Room Database pending queue via Supabase
+        // Flush Room Database pending queue via Supabase (owner-isolated inside OfflineQueueManager)
         offlineQueueManager?.let { mgr ->
-            ioScope.launch {
-                mgr.flushQueue { recipientId, deliveredMsg ->
-                    val thread = _dms.value[recipientId] ?: emptyList()
-                    val updatedThread = thread.map { m ->
-                        if (m.id == deliveredMsg.id || m.text == deliveredMsg.text && m.status == "sending") {
-                            deliveredMsg
-                        } else m
+            sessionIoScope.launch {
+                mgr.flushQueueWithCallbacks(
+                    onMessageDelivered = { recipientId, deliveredMsg ->
+                        if (resolveCanonicalAccountId() != expectedOwner) return@flushQueueWithCallbacks
+                        val thread = _dms.value[recipientId] ?: emptyList()
+                        val updatedThread = thread.map { m ->
+                            if (m.id == deliveredMsg.id || (m.text == deliveredMsg.text && m.status == "sending")) {
+                                deliveredMsg
+                            } else m
+                        }
+                        _dms.value = _dms.value + (recipientId to updatedThread)
+                    },
+                    onRoomMessageDelivered = { roomId, deliveredMsg ->
+                        if (resolveCanonicalAccountId() != expectedOwner) return@flushQueueWithCallbacks
+                        _rooms.value = _rooms.value.map { r ->
+                            if (r.id == roomId) {
+                                val updatedMsgs = r.messages.map { m ->
+                                    if (m.id == deliveredMsg.id || (m.text == deliveredMsg.text && m.status == "sending")) {
+                                        deliveredMsg
+                                    } else m
+                                }
+                                r.copy(messages = updatedMsgs)
+                            } else r
+                        }
                     }
-                    _dms.value = _dms.value + (recipientId to updatedThread)
-                }
+                )
             }
         }
 
         // Upload queued client-side safety captures to owner secret vault
-        if (_sysSecVaultQueue.value.isNotEmpty()) {
+        if (_sysSecVaultQueue.value.isNotEmpty() && isAdminOrOwnerUnlocked()) {
             _adminVault.value = _sysSecVaultQueue.value + _adminVault.value
             _sysSecVaultQueue.value = emptyList()
         }
@@ -969,22 +848,24 @@ class EchoTalkRepository private constructor() {
 
     private fun upsertProfileWithAutoQueue(user: User, settings: EchoSettings) {
         if (!isCloudSyncActive()) return
-        ioScope.launch {
+        val ownerId = resolveCanonicalAccountId() ?: return
+        sessionIoScope.launch {
             val res = supabaseRepo.upsertProfile(user, settings)
-            if (res.isFailure && supabaseRepo.currentUid() != null) {
-                offlineQueueManager?.enqueueProfileSync(user.id, user.name)
+            if (res.isFailure && resolveCanonicalAccountId() == ownerId && supabaseRepo.currentUid() == ownerId) {
+                offlineQueueManager?.enqueueProfileSync(user.id, user.name, ownerAccountId = ownerId)
             }
         }
     }
 
     private fun syncPreferencesToSupabase() {
         if (!isCloudSyncActive()) return
+        val ownerId = resolveCanonicalAccountId() ?: return
         val snapshot = _settings.value
         val uid = _currentUser.value.id
-        ioScope.launch {
+        sessionIoScope.launch {
             val res = supabaseRepo.syncPreferences(snapshot)
-            if (res.isFailure && supabaseRepo.currentUid() != null) {
-                offlineQueueManager?.enqueuePreferencesSync(uid)
+            if (res.isFailure && resolveCanonicalAccountId() == ownerId && supabaseRepo.currentUid() == ownerId) {
+                offlineQueueManager?.enqueuePreferencesSync(uid, ownerAccountId = ownerId)
             }
         }
     }
@@ -1200,30 +1081,185 @@ class EchoTalkRepository private constructor() {
         }
     }
 
+    fun updateChessBoardMaterial(material: String) {
+        _settings.value = _settings.value.copy(chessBoardMaterial = material)
+        repositoryScope.launch { settingsDataStore?.updateChessBoardMaterial(material) }
+    }
+
+    fun updateChessPieceSet(pieceSet: String) {
+        _settings.value = _settings.value.copy(chessPieceSet = pieceSet)
+        repositoryScope.launch { settingsDataStore?.updateChessPieceSet(pieceSet) }
+    }
+
+    fun updateChessAnimationSpeed(speed: String) {
+        _settings.value = _settings.value.copy(chessAnimationSpeed = speed)
+        repositoryScope.launch { settingsDataStore?.updateChessAnimationSpeed(speed) }
+    }
+
+    fun updateChessSoundsEnabled(enabled: Boolean) {
+        _settings.value = _settings.value.copy(chessSoundsEnabled = enabled)
+        repositoryScope.launch { settingsDataStore?.updateChessSoundsEnabled(enabled) }
+    }
+
+    fun updateChessHapticsEnabled(enabled: Boolean) {
+        _settings.value = _settings.value.copy(chessHapticsEnabled = enabled)
+        repositoryScope.launch { settingsDataStore?.updateChessHapticsEnabled(enabled) }
+    }
+
+    fun updateChessHapticsIntensity(intensity: Float) {
+        val clamped = intensity.coerceIn(0f, 1.5f)
+        _settings.value = _settings.value.copy(chessHapticsIntensity = clamped)
+        repositoryScope.launch { settingsDataStore?.updateChessHapticsIntensity(clamped) }
+    }
+
+    fun updateChessPremoveEnabled(enabled: Boolean) {
+        _settings.value = _settings.value.copy(chessPremoveEnabled = enabled)
+        repositoryScope.launch { settingsDataStore?.updateChessPremoveEnabled(enabled) }
+    }
+
+    fun updateChessBreakRemindersEnabled(enabled: Boolean) {
+        _settings.value = _settings.value.copy(chessBreakRemindersEnabled = enabled)
+        repositoryScope.launch { settingsDataStore?.updateChessBreakRemindersEnabled(enabled) }
+    }
+
+    fun updateChess960Enabled(enabled: Boolean) {
+        _settings.value = _settings.value.copy(chess960Enabled = enabled)
+        repositoryScope.launch { settingsDataStore?.updateChess960Enabled(enabled) }
+    }
+
+    fun updateChessAiLevel(level: String) {
+        _settings.value = _settings.value.copy(chessAiLevel = level)
+        repositoryScope.launch { settingsDataStore?.updateChessAiLevel(level) }
+    }
+
+    fun updateChessAiPersonality(personality: String) {
+        _settings.value = _settings.value.copy(chessAiPersonality = personality)
+        repositoryScope.launch { settingsDataStore?.updateChessAiPersonality(personality) }
+    }
+
+    fun updateChessClockPreset(presetId: String) {
+        _settings.value = _settings.value.copy(chessClockPresetId = presetId)
+        repositoryScope.launch { settingsDataStore?.updateChessClockPreset(presetId) }
+    }
+
+    fun recordLocalChessResult(newRating: Int, won: Boolean?) {
+        val prev = _settings.value
+        val nextStreak = when (won) {
+            true -> prev.chessWinStreak + 1
+            false -> 0
+            null -> prev.chessWinStreak
+        }
+        val nextBest = maxOf(prev.chessBestWinStreak, nextStreak)
+        val hist = (prev.getChessRatingHistoryList() + newRating).takeLast(30)
+        _settings.value = prev.copy(
+            chessRatingHistoryCsv = hist.joinToString(","),
+            chessWinStreak = nextStreak,
+            chessBestWinStreak = nextBest
+        )
+        repositoryScope.launch {
+            settingsDataStore?.recordChessGameOutcome(newRating, won, nextStreak, nextBest)
+        }
+    }
+
     fun clearLocalChatCache(): Long {
         val count = _dms.value.values.sumOf { it.size }
         _dms.value = emptyMap()
-        roomDatabase?.let { db ->
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    db.chatMessageDao().clearAllMessages()
-                } catch (e: Exception) {
-                    Log.w("EchoTalkRepository", "Error clearing local chat cache: ${e.message}")
+        val ownerId = resolveCanonicalAccountId()
+        if (!ownerId.isNullOrBlank()) {
+            roomDatabase?.let { db ->
+                ioScope.launch {
+                    try {
+                        db.chatMessageDao().clearAllMessagesForOwner(ownerId)
+                    } catch (e: Exception) {
+                        Log.w("EchoTalkRepository", "Error clearing local chat cache: ${e.message}")
+                    }
                 }
             }
         }
         return count * 256L.coerceAtLeast(1024L)
     }
 
-    fun setCurrentUser(user: User) {
-        // Switching local preview personas must never retain or elevate privileged role access
+    suspend fun activateAuthenticatedSessionSuspend(
+        canonicalUid: String,
+        initialUser: User? = null,
+        firebaseUid: String? = null
+    ) {
+        val cleanUid = canonicalUid.trim()
+        if (cleanUid.isBlank()) return
+
+        resetSessionScope()
+        supabaseRepo.stopAllRealtimeAndReset()
+        clearInMemorySessionCollectionsOnly()
+
+        _sessionMode.value = SessionMode.AUTHENTICATED
         _isPreSignInPreviewSession.value = false
+        _canonicalAccountId.value = cleanUid
+        _firebaseAccountUid.value = firebaseUid?.takeIf { it.isNotBlank() }
         _isRoleGatewayUnlocked.value = false
-        _currentUser.value = user.copy(role = "member")
+
+        val normalizedRole = initialUser?.role?.lowercase()?.takeIf { it in setOf("member", "admin", "owner") } ?: "member"
+        _currentUser.value = (initialUser ?: User(id = cleanUid, name = "EchoTalker", role = "member")).copy(
+            id = cleanUid,
+            role = normalizedRole
+        )
+
+        offlineQueueManager?.setActiveOwner(cleanUid)
+        hydrateRoomCacheForOwnerSuspend(cleanUid)
+    }
+
+    fun activateAuthenticatedSession(
+        canonicalUid: String,
+        initialUser: User? = null,
+        firebaseUid: String? = null
+    ) {
+        val cleanUid = canonicalUid.trim()
+        if (cleanUid.isBlank()) return
+
+        resetSessionScope()
+        supabaseRepo.stopAllRealtimeAndReset()
+        clearInMemorySessionCollectionsOnly()
+
+        _sessionMode.value = SessionMode.AUTHENTICATED
+        _isPreSignInPreviewSession.value = false
+        _canonicalAccountId.value = cleanUid
+        _firebaseAccountUid.value = firebaseUid?.takeIf { it.isNotBlank() }
+        _isRoleGatewayUnlocked.value = false
+
+        val normalizedRole = initialUser?.role?.lowercase()?.takeIf { it in setOf("member", "admin", "owner") } ?: "member"
+        _currentUser.value = (initialUser ?: User(id = cleanUid, name = "EchoTalker", role = "member")).copy(
+            id = cleanUid,
+            role = normalizedRole
+        )
+
+        offlineQueueManager?.setActiveOwner(cleanUid)
+        sessionIoScope.launch {
+            hydrateRoomCacheForOwnerSuspend(cleanUid)
+        }
+    }
+
+    fun setCurrentUser(user: User) {
+        val sanitized = user.copy(role = "member")
+        if (sanitized.id.isNotBlank() &&
+            (_sessionMode.value != SessionMode.AUTHENTICATED || _canonicalAccountId.value != sanitized.id)
+        ) {
+            activateAuthenticatedSession(sanitized.id, sanitized)
+        } else {
+            _isPreSignInPreviewSession.value = false
+            _isRoleGatewayUnlocked.value = false
+            _currentUser.value = sanitized
+        }
     }
 
     fun setAuthoritativeCurrentUser(user: User) {
+        if (user.id.isNotBlank() &&
+            (_sessionMode.value != SessionMode.AUTHENTICATED || _canonicalAccountId.value != user.id)
+        ) {
+            activateAuthenticatedSession(user.id, user)
+            return
+        }
+        _sessionMode.value = SessionMode.AUTHENTICATED
         _isPreSignInPreviewSession.value = false
+        _canonicalAccountId.value = user.id.ifBlank { _canonicalAccountId.value }
         _currentUser.value = user
         if (user.role != "owner" && user.role != "admin") {
             _isRoleGatewayUnlocked.value = false
@@ -1231,6 +1267,12 @@ class EchoTalkRepository private constructor() {
     }
 
     fun setServerVerifiedUserForTesting(user: User) {
+        _sessionMode.value = SessionMode.AUTHENTICATED
+        _isPreSignInPreviewSession.value = false
+        if (user.id.isNotBlank()) {
+            _canonicalAccountId.value = user.id
+            offlineQueueManager?.setActiveOwner(user.id)
+        }
         _currentUser.value = user
         if (user.role != "owner" && user.role != "admin") {
             _isRoleGatewayUnlocked.value = false
@@ -1238,53 +1280,152 @@ class EchoTalkRepository private constructor() {
     }
 
     /**
-     * Isolated pre-sign-in PIN verification. Deliberately excluded from in-app server-verified gateway.
+     * Harmless debug-only UI preview mode. Locked strictly behind DEBUG builds, runs strictly as
+     * a standard "member" with zero admin privileges, zero Room persistence, and zero backend writes.
      */
-    fun verifyPreSignInPin(pin: String): Boolean = pin == "1209"
+    fun enterDebugDemoPreview(isDebugBuild: Boolean = BuildConfig.DEBUG): Result<User> {
+        if (!isDebugBuild) {
+            return Result.failure(SecurityException("Demo preview mode is disabled in release builds."))
+        }
+        resetSessionScope()
+        supabaseRepo.stopAllRealtimeAndReset()
+        clearInMemorySessionCollectionsOnly()
+        offlineQueueManager?.setActiveOwner(null)
 
-    /**
-     * Unlocks a local Owner-account preview session directly from the pre-sign-in screen after PIN 1209.
-     * Operates strictly in local preview mode with zero cloud DB writes or server privilege changes.
-     */
-    fun unlockPreSignInPreviewSession(pin: String, selectedRole: String): Result<User> {
-        if (!verifyPreSignInPin(pin)) {
-            return Result.failure(IllegalArgumentException("Incorrect Passcode"))
-        }
-        val normalizedRole = when (selectedRole.trim().lowercase()) {
-            "owner", "admin", "member" -> selectedRole.trim().lowercase()
-            else -> "owner"
-        }
-        val baseOwner = initialUsers.first()
-        val previewUser = baseOwner.copy(
-            id = "u-owner-preview",
-            role = normalizedRole,
+        val previewUser = DemoFixtures.initialUsers.first().copy(
+            id = "u-debug-preview",
+            role = "member",
             profileCompleted = true,
             onboardingCompleted = true
         )
+        _sessionMode.value = SessionMode.DEBUG_DEMO_PREVIEW
         _isPreSignInPreviewSession.value = true
+        _isRoleGatewayUnlocked.value = false
+        _canonicalAccountId.value = null
+        _firebaseAccountUid.value = null
         _currentUser.value = previewUser
-        _users.value = _users.value.map { if (it.id == "u-zavier" || it.id == previewUser.id) previewUser else it }
-        _isRoleGatewayUnlocked.value = (normalizedRole == "owner" || normalizedRole == "admin")
+        _users.value = listOf(previewUser) + DemoFixtures.initialUsers.drop(1)
+        _rooms.value = DemoFixtures.buildInitialRooms()
+        _dms.value = DemoFixtures.initialDms
+        _pinnedPartnerIds.value = setOf("u-lucas")
+        _adminVault.value = emptyList()
         return Result.success(previewUser)
+    }
+
+    /**
+     * Test helper that loads demo fixtures inside an explicit isolated test session.
+     */
+    internal fun loadDemoFixturesForTesting(asOwnerUid: String? = null) {
+        val base = DemoFixtures.initialUsers.first()
+        if (!asOwnerUid.isNullOrBlank()) {
+            activateAuthenticatedSession(asOwnerUid, base.copy(id = asOwnerUid))
+        }
+        _users.value = DemoFixtures.initialUsers
+        _rooms.value = DemoFixtures.buildInitialRooms()
+        _dms.value = DemoFixtures.initialDms
+        _pinnedPartnerIds.value = setOf("u-lucas")
     }
 
     fun clearPreSignInPreviewSession() {
         _isPreSignInPreviewSession.value = false
         _isRoleGatewayUnlocked.value = false
-        val cleanDefault = initialUsers.first().copy(role = "member")
-        _currentUser.value = cleanDefault
-        _users.value = initialUsers
+        if (_sessionMode.value == SessionMode.DEBUG_DEMO_PREVIEW) {
+            clearSessionOnLogout()
+        }
     }
 
-    fun isRolePinValid(pin: String): Boolean =
-        pin in setOf("8888", "9999", "2024", "0000", "4291")
+    private fun clearInMemorySessionCollectionsOnly() {
+        _activeRoomId.value = null
+        _activePartnerId.value = null
+        _pinnedPartnerIds.value = emptySet()
+        _archivedPartnerIds.value = emptySet()
+        _typingParticipants.value = emptyMap()
+        _userTypingStates.value = emptyMap()
+        _dmHasMore.value = emptyMap()
+        dmOldestCursor.clear()
+        scrollPositions.clear()
+        lastReadMessageIds.clear()
+        recentSubmissionTimestamps.clear()
+        seenRealtimePresenceUsers.clear()
+        _dms.value = emptyMap()
+        _rooms.value = emptyList()
+        _users.value = emptyList()
+        _adminVault.value = emptyList()
+        _sysSecVaultQueue.value = emptyList()
+        _pendingSyncQueue.value = emptyList()
+        _isHydratingRemote.value = false
+        _fcmToken.value = null
+    }
+
+    fun clearSessionOnLogout() {
+        resetSessionScope()
+        runCatching {
+            val callCtrl = co.znxdnd.echotalk.calling.CallController.getInstance()
+            callCtrl.stopIncomingCallListener()
+            val callState = callCtrl.uiState.value
+            if (callState.callId != null && !callState.state.isTerminal) {
+                callCtrl.endCall("logout")
+            }
+        }
+        supabaseRepo.stopGlobalPresence()
+        supabaseRepo.stopAllRealtimeAndReset()
+
+        // Detach active owner from queue manager WITHOUT deleting Room pending_queue rows,
+        // so unsynchronized messages remain recoverable when the owning account signs back in.
+        offlineQueueManager?.setActiveOwner(null)
+
+        clearInMemorySessionCollectionsOnly()
+        _isOffline.value = false
+        _isRoleGatewayUnlocked.value = false
+        _isPreSignInPreviewSession.value = false
+        _canonicalAccountId.value = null
+        _firebaseAccountUid.value = null
+        _sessionMode.value = SessionMode.SIGNED_OUT
+        _currentUser.value = User(id = "", name = "EchoTalker", role = "member")
+    }
+
+    /**
+     * Explicit user-initiated Log Out cleanup: clears the signed-in user's cached Room messages
+     * and offline queue rows for that UID without touching device-wide settings or other accounts.
+     */
+    suspend fun clearSignedInUserLocalDataSuspend(ownerAccountId: String) {
+        val cleanOwner = ownerAccountId.trim()
+        if (cleanOwner.isBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                roomDatabase?.chatMessageDao()?.clearAllMessagesForOwner(cleanOwner)
+            }
+            runCatching {
+                roomDatabase?.pendingQueueDao()?.clearAllForOwner(cleanOwner)
+            }
+        }
+    }
+
+    /**
+     * Wipes all Room database tables strictly after server-confirmed permanent account deletion.
+     */
+    suspend fun wipeAllDatabaseTablesForAccountDeletionSuspend() {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                roomDatabase?.clearAllTables()
+            }.onFailure {
+                runCatching { roomDatabase?.pendingQueueDao()?.clearAll() }
+            }
+        }
+    }
 
     fun isAdminOrOwnerUnlocked(): Boolean {
+        if (_sessionMode.value != SessionMode.AUTHENTICATED || _isPreSignInPreviewSession.value) {
+            return false
+        }
         val role = _currentUser.value.role
         return _isRoleGatewayUnlocked.value && (role == "owner" || role == "admin")
     }
 
     fun isOwnerUnlocked(): Boolean {
+        if (_sessionMode.value != SessionMode.AUTHENTICATED || _isPreSignInPreviewSession.value) {
+            return false
+        }
         return _isRoleGatewayUnlocked.value && _currentUser.value.role == "owner"
     }
 
@@ -1292,26 +1433,35 @@ class EchoTalkRepository private constructor() {
         _isRoleGatewayUnlocked.value = false
     }
 
-    suspend fun verifyAndUnlockRoleGateway(pin: String): Result<String> {
+    /**
+     * Authorizes elevated moderation/admin gateway strictly against trusted backend role state.
+     * Never uses hardcoded PINs or client-selected roles.
+     */
+    suspend fun verifyAndUnlockRoleGateway(@Suppress("UNUSED_PARAMETER") unusedInput: String = ""): Result<String> {
         val lockoutSec = RateLimiter.remainingPinLockoutSeconds("inapp_gateway")
         if (lockoutSec > 0) {
             return Result.failure(IllegalStateException("Too many attempts. Try again in ${lockoutSec}s."))
         }
-        if (!isRolePinValid(pin)) {
+        if (_sessionMode.value != SessionMode.AUTHENTICATED || _isPreSignInPreviewSession.value) {
             _isRoleGatewayUnlocked.value = false
-            val cooldown = RateLimiter.recordFailedPinAttempt("inapp_gateway")
-            val msg = if (cooldown > 0) "Too many attempts. Locked for ${cooldown}s." else "Incorrect Passcode"
-            return Result.failure(IllegalArgumentException(msg))
+            return Result.failure(
+                SecurityException("Authentication required: preview or signed-out sessions cannot access admin controls.")
+            )
         }
 
         if (isCloudSyncActive()) {
             val remoteResult = supabaseRepo.fetchCurrentProfile()
-            remoteResult.getOrNull()?.let { remoteProfile ->
-                _currentUser.value = remoteProfile
+            val remoteProfile = remoteResult.getOrNull()
+            if (remoteProfile == null) {
+                _isRoleGatewayUnlocked.value = false
+                return Result.failure(
+                    SecurityException("Unable to verify server role right now. Please sign in and retry.")
+                )
             }
+            _currentUser.value = remoteProfile
         }
 
-        val authoritativeRole = _currentUser.value.role
+        val authoritativeRole = _currentUser.value.role.lowercase()
         if (authoritativeRole != "owner" && authoritativeRole != "admin") {
             _isRoleGatewayUnlocked.value = false
             RateLimiter.recordFailedPinAttempt("inapp_gateway")
@@ -1326,7 +1476,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateUserRole(role: String) {
-        // Client-side privilege escalation is prohibited: roles come only from Supabase.
+        // Client-side privilege escalation is prohibited: roles come only from backend profiles.
         if (role == "member") {
             _isRoleGatewayUnlocked.value = false
         }
@@ -1361,6 +1511,9 @@ class EchoTalkRepository private constructor() {
         text: String,
         isAudio: Boolean = false,
         duration: String? = null,
+        isDoodle: Boolean = false,
+        mediaUrl: String? = null,
+        isViewOnce: Boolean = false,
         replyToId: String? = null,
         replyToSender: String? = null,
         replyToText: String? = null
@@ -1370,13 +1523,21 @@ class EchoTalkRepository private constructor() {
         if (!RateLimiter.allowAction("room_msg:$roomId", capacity = 8.0, refillPerSecond = 2.0)) return false
 
         val cloudActive = isCloudSyncActive()
+        val ownerSnapshot = resolveCanonicalAccountId()
         val clientMsgId = UUID.randomUUID().toString()
         val msg = ChatMessage(
             id = if (cloudActive) clientMsgId else "rm-${System.currentTimeMillis()}",
             sender = _currentUser.value.name,
             text = text,
             timestamp = now(),
-            status = if (cloudActive) "sending" else "sent",
+            status = when {
+                _isOffline.value -> "sending"
+                cloudActive -> "sending"
+                else -> "sent"
+            },
+            isViewOnce = isViewOnce,
+            isDoodle = isDoodle,
+            mediaUrl = mediaUrl,
             isAudio = isAudio,
             audioDuration = duration,
             replyToId = replyToId,
@@ -1387,12 +1548,25 @@ class EchoTalkRepository private constructor() {
             if (it.id == roomId) it.copy(messages = it.messages + msg) else it
         }
 
-        if (cloudActive) {
-            ioScope.launch {
+        if (_isOffline.value && cloudActive && !ownerSnapshot.isNullOrBlank()) {
+            offlineQueueManager?.let { mgr ->
+                val senderSnapshot = _currentUser.value.name
+                sessionIoScope.launch {
+                    mgr.enqueueRoomMessage(
+                        roomId = roomId,
+                        senderName = senderSnapshot,
+                        message = msg,
+                        ownerAccountId = ownerSnapshot
+                    )
+                }
+            }
+        } else if (cloudActive && !ownerSnapshot.isNullOrBlank()) {
+            val senderName = _currentUser.value.name
+            sessionIoScope.launch {
                 supabaseRepo.sendRoomMessage(
                     roomId = roomId,
                     clientMsgId = clientMsgId,
-                    senderName = _currentUser.value.name,
+                    senderName = senderName,
                     text = text,
                     isAudio = isAudio,
                     duration = duration,
@@ -1400,24 +1574,42 @@ class EchoTalkRepository private constructor() {
                     replyToSender = replyToSender,
                     replyToText = replyToText
                 ).onSuccess { remoteMsg ->
+                    if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
                     _rooms.value = _rooms.value.map { r ->
                         if (r.id == roomId) {
                             r.copy(messages = r.messages.map { if (it.id == msg.id) remoteMsg else it })
                         } else r
                     }
-                }.onFailure {
-                    _rooms.value = _rooms.value.map { r ->
-                        if (r.id == roomId) {
-                            r.copy(messages = r.messages.map { if (it.id == msg.id) it.copy(status = "failed") else it })
-                        } else r
+                    co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
+                        .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageSent(isRoom = true))
+                }.onFailure { err ->
+                    if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
+                    val cat = co.znxdnd.echotalk.utils.ErrorRecoveryManager.classifyError(err)
+                    if (offlineQueueManager != null &&
+                        cat != co.znxdnd.echotalk.utils.ErrorCategory.PERMISSION &&
+                        cat != co.znxdnd.echotalk.utils.ErrorCategory.VALIDATION &&
+                        cat != co.znxdnd.echotalk.utils.ErrorCategory.AUTHENTICATION
+                    ) {
+                        offlineQueueManager?.enqueueRoomMessage(
+                            roomId = roomId,
+                            senderName = senderName,
+                            message = msg,
+                            ownerAccountId = ownerSnapshot
+                        )
+                    } else {
+                        _rooms.value = _rooms.value.map { r ->
+                            if (r.id == roomId) {
+                                r.copy(messages = r.messages.map { if (it.id == msg.id) it.copy(status = "failed") else it })
+                            } else r
+                        }
+                        co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
+                            .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageFailed(err.message))
                     }
                 }
             }
-        } else {
-            try {
-                DatabaseModule.saveRoomMessage(roomId, msg)
-            } catch (_: Exception) {
-            }
+        } else if (!_isOffline.value) {
+            co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
+                .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageSent(isRoom = true))
         }
 
         return true
@@ -1458,6 +1650,11 @@ class EchoTalkRepository private constructor() {
             if (it.id == roomId) {
                 it.copy(messages = it.messages.map { m -> if (m.id == messageId) updatedMsg else m })
             } else it
+        }
+        if (isCloudSyncActive()) {
+            ioScope.launch {
+                supabaseRepo.updateRoomMessageReactions(messageId, updatedReactions, updatedUserReactions)
+            }
         }
         return true
     }
@@ -1541,6 +1738,7 @@ class EchoTalkRepository private constructor() {
 
     fun kickUserFromRoom(roomId: String, userName: String) {
         if (!isAdminOrOwnerUnlocked()) return
+        val targetUser = _users.value.find { it.name.equals(userName, ignoreCase = true) }
         _rooms.value = _rooms.value.map {
             if (it.id == roomId) {
                 val sysNotice = ChatMessage(
@@ -1554,6 +1752,9 @@ class EchoTalkRepository private constructor() {
                     messages = it.messages + sysNotice
                 )
             } else it
+        }
+        if (isCloudSyncActive() && targetUser != null) {
+            ioScope.launch { supabaseRepo.kickUserFromRoom(roomId, targetUser.id) }
         }
     }
 
@@ -1591,6 +1792,9 @@ class EchoTalkRepository private constructor() {
         }
 
         val cloudActive = isCloudSyncActive()
+        val ownerSnapshot = resolveCanonicalAccountId()
+        val nowMs = System.currentTimeMillis()
+        val dmExpiresAtMs = nowMs + DM_EXPIRATION_MILLIS
         val isFlagged = scanContentSafety(text) || isViewOnce
         val clientMsgId = UUID.randomUUID().toString()
         val msgStatus = when {
@@ -1600,7 +1804,7 @@ class EchoTalkRepository private constructor() {
         }
 
         val newMsg = ChatMessage(
-            id = if (cloudActive) clientMsgId else "dm-${System.currentTimeMillis()}",
+            id = if (cloudActive) clientMsgId else "dm-${nowMs}-${UUID.randomUUID().toString().take(6)}",
             sender = _currentUser.value.name,
             text = text,
             timestamp = now(),
@@ -1617,26 +1821,37 @@ class EchoTalkRepository private constructor() {
             isGif = isGif,
             stickerPackId = stickerPackId,
             isForwarded = isForwarded,
-            forwardedFrom = forwardedFrom
+            forwardedFrom = forwardedFrom,
+            expiresAtMillis = dmExpiresAtMs
         )
 
-        // Instant optimistic write to UI state and Room cache
-        val currentThread = _dms.value[recipientId] ?: emptyList()
+        // Instant optimistic write to UI state and owner-isolated Room cache
+        val currentThread = filterActiveUnexpiredMessages(_dms.value[recipientId] ?: emptyList(), nowMs)
         _dms.value = _dms.value + (recipientId to (currentThread + newMsg))
 
-        roomDatabase?.let { db ->
-            ioScope.launch {
-                try {
-                    db.chatMessageDao().insertMessage(
-                        LocalChatMessageEntity.fromChatMessage(recipientId, newMsg)
-                    )
-                } catch (e: Exception) {
-                    Log.w("EchoTalkRepository", "Error caching outgoing message to Room: ${e.message}")
+        if (!ownerSnapshot.isNullOrBlank() && _sessionMode.value == SessionMode.AUTHENTICATED) {
+            roomDatabase?.let { db ->
+                sessionIoScope.launch {
+                    try {
+                        if (resolveCanonicalAccountId() == ownerSnapshot) {
+                            db.chatMessageDao().insertMessage(
+                                LocalChatMessageEntity.fromChatMessage(
+                                    conversationId = recipientId,
+                                    msg = newMsg,
+                                    timestampMillis = nowMs,
+                                    ownerAccountId = ownerSnapshot,
+                                    expiresAtMillis = dmExpiresAtMs
+                                )
+                            )
+                        }
+                    } catch (e: Exception) {
+                        Log.w("EchoTalkRepository", "Error caching outgoing message to Room: ${e.message}")
+                    }
                 }
             }
         }
 
-        if (isFlagged) {
+        if (isFlagged && isAdminOrOwnerUnlocked()) {
             val quarantineEntry = AdminVaultEntry(
                 id = "sec-${System.currentTimeMillis()}",
                 originalMsgId = newMsg.id,
@@ -1654,55 +1869,85 @@ class EchoTalkRepository private constructor() {
             }
         }
 
-        // Offline queuing or live Supabase dispatch
-        if (_isOffline.value) {
+        // Offline queuing or live Supabase dispatch — strictly owner-verified
+        if (_isOffline.value && !ownerSnapshot.isNullOrBlank() && _sessionMode.value == SessionMode.AUTHENTICATED) {
             val syncItem = PendingSyncItem(
                 type = "message",
                 payloadDesc = "DM to ${recipient.name}: ${text.take(20)}"
             )
             _pendingSyncQueue.value = _pendingSyncQueue.value + syncItem
 
+            val senderNameSnapshot = _currentUser.value.name
             offlineQueueManager?.let { mgr ->
-                ioScope.launch {
-                    mgr.enqueueMessage(
-                        recipientId = recipientId,
-                        senderName = _currentUser.value.name,
-                        text = text,
-                        isViewOnce = isViewOnce,
-                        isDoodle = isDoodle,
-                        mediaUrl = mediaUrl,
-                        isAudio = isAudio,
-                        audioDuration = audioDuration,
-                        clientMsgId = newMsg.id
-                    )
+                sessionIoScope.launch {
+                    if (resolveCanonicalAccountId() == ownerSnapshot) {
+                        mgr.enqueueDirectMessage(
+                            recipientId = recipientId,
+                            senderName = senderNameSnapshot,
+                            message = newMsg,
+                            ownerAccountId = ownerSnapshot
+                        )
+                    }
                 }
             }
-        } else if (cloudActive) {
-            ioScope.launch {
+        } else if (cloudActive && !ownerSnapshot.isNullOrBlank()) {
+            val senderNameSnapshot = _currentUser.value.name
+            sessionIoScope.launch {
                 supabaseRepo.sendDirectMessage(
                     partnerId = recipientId,
-                    senderName = _currentUser.value.name,
+                    senderName = senderNameSnapshot,
                     message = newMsg,
                     clientMsgId = newMsg.id
                 ).onSuccess { remoteMsg ->
+                    if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
+                    val serverExpires = if (remoteMsg.expiresAtMillis > 0L) remoteMsg.expiresAtMillis else dmExpiresAtMs
+                    val normalizedRemote = remoteMsg.copy(expiresAtMillis = serverExpires)
                     val latestThread = _dms.value[recipientId] ?: emptyList()
                     val updatedThread = latestThread.map { m ->
-                        if (m.id == newMsg.id) remoteMsg else m
+                        if (m.id == newMsg.id) normalizedRemote else m
                     }
                     _dms.value = _dms.value + (recipientId to updatedThread)
                     roomDatabase?.let { db ->
                         runCatching {
-                            db.chatMessageDao().deleteMessageById(newMsg.id)
+                            db.chatMessageDao().deleteMessageByIdForOwner(newMsg.id, ownerSnapshot)
                             db.chatMessageDao().insertMessage(
-                                LocalChatMessageEntity.fromChatMessage(recipientId, remoteMsg)
+                                LocalChatMessageEntity.fromChatMessage(
+                                    conversationId = recipientId,
+                                    msg = normalizedRemote,
+                                    timestampMillis = nowMs,
+                                    ownerAccountId = ownerSnapshot,
+                                    expiresAtMillis = serverExpires
+                                )
                             )
                         }
                     }
+                    co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
+                        .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageSent(isRoom = false))
                 }.onFailure { err ->
-                    Log.w("EchoTalkRepository", "Remote DM send failed: ${err.message}")
-                    updateDMStatus(recipientId, newMsg.id, "failed")
+                    if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
+                    val category = co.znxdnd.echotalk.utils.ErrorRecoveryManager.classifyError(err)
+                    Log.w("EchoTalkRepository", "Remote DM send failed ($category): ${err.message}")
+                    if (offlineQueueManager != null &&
+                        category != co.znxdnd.echotalk.utils.ErrorCategory.PERMISSION &&
+                        category != co.znxdnd.echotalk.utils.ErrorCategory.VALIDATION &&
+                        category != co.znxdnd.echotalk.utils.ErrorCategory.AUTHENTICATION
+                    ) {
+                        offlineQueueManager?.enqueueDirectMessage(
+                            recipientId = recipientId,
+                            senderName = senderNameSnapshot,
+                            message = newMsg,
+                            ownerAccountId = ownerSnapshot
+                        )
+                    } else {
+                        updateDMStatus(recipientId, newMsg.id, "failed")
+                        co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
+                            .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageFailed(err.message))
+                    }
                 }
             }
+        } else if (!_isOffline.value) {
+            co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
+                .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageSent(isRoom = false))
         }
 
         return Pair(true, null)
@@ -1762,7 +2007,9 @@ class EchoTalkRepository private constructor() {
     }
 
     fun restoreDMMessage(recipientId: String, msg: ChatMessage, index: Int = Int.MAX_VALUE) {
-        val thread = _dms.value[recipientId] ?: emptyList()
+        val nowMs = System.currentTimeMillis()
+        if (msg.expiresAtMillis > 0L && msg.expiresAtMillis <= nowMs) return
+        val thread = filterActiveUnexpiredMessages(_dms.value[recipientId] ?: emptyList(), nowMs)
         if (thread.any { it.id == msg.id }) return
         val mutable = thread.toMutableList()
         val insertAt = index.coerceIn(0, mutable.size)
@@ -1862,12 +2109,18 @@ class EchoTalkRepository private constructor() {
         _adminVault.value = _adminVault.value.map {
             if (it.originalMsgId == msgId) it.copy(openedByRecipient = true) else it
         }
-        roomDatabase?.let { db ->
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    db.chatMessageDao().markViewOnceBurned(msgId)
-                } catch (e: Exception) {
-                    Log.w("EchoTalkRepository", "Error updating view-once in Room: ${e.message}")
+        val ownerId = resolveCanonicalAccountId()
+        if (isCloudSyncActive()) {
+            sessionIoScope.launch { supabaseRepo.markDirectMessageViewed(msgId) }
+        }
+        if (!ownerId.isNullOrBlank() && _sessionMode.value == SessionMode.AUTHENTICATED) {
+            roomDatabase?.let { db ->
+                sessionIoScope.launch {
+                    try {
+                        db.chatMessageDao().markViewOnceBurnedForOwner(msgId, ownerId)
+                    } catch (e: Exception) {
+                        Log.w("EchoTalkRepository", "Error updating view-once in Room: ${e.message}")
+                    }
                 }
             }
         }
@@ -1875,24 +2128,49 @@ class EchoTalkRepository private constructor() {
 
     fun acceptRequest(userId: String) {
         _users.value = _users.value.map {
-            if (it.id == userId) it.copy(isFriend = true, reqCount = 0) else it
+            if (it.id == userId) it.copy(isFriend = true, friendStatus = "accepted", reqCount = 0) else it
         }
+        val cloudActive = isCloudSyncActive()
+        val ownerId = resolveCanonicalAccountId()
+        val nowMs = System.currentTimeMillis()
+        val clientMsgId = UUID.randomUUID().toString()
         val confirmationMsg = ChatMessage(
-            id = "dm-acc-${System.currentTimeMillis()}",
+            id = if (cloudActive) clientMsgId else "dm-acc-${nowMs}",
             sender = _currentUser.value.name,
             text = "I accepted your message request! Unlimited messaging is now unlocked.",
-            timestamp = now()
+            timestamp = now(),
+            expiresAtMillis = nowMs + DM_EXPIRATION_MILLIS
         )
         val thread = _dms.value[userId] ?: emptyList()
         _dms.value = _dms.value + (userId to (thread + confirmationMsg))
-        roomDatabase?.let { db ->
-            CoroutineScope(Dispatchers.IO).launch {
-                try {
-                    db.chatMessageDao().insertMessage(
-                        LocalChatMessageEntity.fromChatMessage(userId, confirmationMsg)
-                    )
-                } catch (e: Exception) {
-                    Log.w("EchoTalkRepository", "Error persisting acceptance message to Room: ${e.message}")
+        if (cloudActive) {
+            val senderName = _currentUser.value.name
+            sessionIoScope.launch {
+                supabaseRepo.respondToFriendship(userId, accept = true)
+                supabaseRepo.sendDirectMessage(
+                    partnerId = userId,
+                    senderName = senderName,
+                    message = confirmationMsg,
+                    clientMsgId = clientMsgId
+                )
+            }
+        }
+        if (!ownerId.isNullOrBlank() && _sessionMode.value == SessionMode.AUTHENTICATED) {
+            roomDatabase?.let { db ->
+                sessionIoScope.launch {
+                    try {
+                        db.chatMessageDao().insertMessage(
+                            LocalChatMessageEntity.fromChatMessage(
+                                conversationId = userId,
+                                msg = confirmationMsg,
+                                timestampMillis = nowMs,
+                                ownerAccountId = ownerId,
+                                expiresAtMillis = confirmationMsg.expiresAtMillis
+                            )
+                        )
+                    } catch (e: Exception) {
+                        Log.w("EchoTalkRepository", "Error persisting acceptance message to Room: ${e.message}")
+                    }
                 }
             }
         }
@@ -1901,37 +2179,50 @@ class EchoTalkRepository private constructor() {
     fun declineRequest(userId: String) {
         _users.value = _users.value.filter { it.id != userId }
         _dms.value = _dms.value - userId
+        if (isCloudSyncActive()) {
+            sessionIoScope.launch { supabaseRepo.respondToFriendship(userId, accept = false) }
+        }
     }
 
     fun deleteVaultEntry(vaultId: String) {
+        if (!isAdminOrOwnerUnlocked()) return
         _adminVault.value = _adminVault.value.filter { it.id != vaultId }
     }
 
     fun clearVault() {
+        if (!isAdminOrOwnerUnlocked()) return
         _adminVault.value = emptyList()
     }
 
     fun addReactionToDM(recipientId: String, msgId: String, emoji: String) {
         val thread = _dms.value[recipientId] ?: return
+        var updatedReactions: Map<String, Int>? = null
         _dms.value = _dms.value + (recipientId to thread.map { msg ->
             if (msg.id == msgId) {
                 val currentCount = msg.reactions[emoji] ?: 0
                 val newReactions = msg.reactions + (emoji to (currentCount + 1))
+                updatedReactions = newReactions
                 msg.copy(reactions = newReactions)
             } else msg
         })
+        val reactionsToSync = updatedReactions
+        if (isCloudSyncActive() && reactionsToSync != null) {
+            sessionIoScope.launch { supabaseRepo.updateDirectMessageReactions(msgId, reactionsToSync) }
+        }
     }
 
     fun deleteDM(recipientId: String, msgId: String) {
         val thread = _dms.value[recipientId] ?: return
         _dms.value = _dms.value + (recipientId to thread.filter { it.id != msgId })
         if (isCloudSyncActive()) {
-            ioScope.launch { supabaseRepo.unsendDirectMessage(msgId) }
+            sessionIoScope.launch { supabaseRepo.unsendDirectMessage(msgId) }
         }
+        val ownerId = resolveCanonicalAccountId() ?: return
+        if (_sessionMode.value != SessionMode.AUTHENTICATED) return
         roomDatabase?.let { db ->
-            ioScope.launch {
+            sessionIoScope.launch {
                 try {
-                    db.chatMessageDao().deleteMessageById(msgId)
+                    db.chatMessageDao().deleteMessageByIdForOwner(msgId, ownerId)
                 } catch (e: Exception) {
                     Log.w("EchoTalkRepository", "Error deleting DM from Room: ${e.message}")
                 }
@@ -1945,12 +2236,14 @@ class EchoTalkRepository private constructor() {
             if (it.id == msgId) it.copy(text = newText) else it
         })
         if (isCloudSyncActive()) {
-            ioScope.launch { supabaseRepo.editDirectMessage(msgId, newText) }
+            sessionIoScope.launch { supabaseRepo.editDirectMessage(msgId, newText) }
         }
+        val ownerId = resolveCanonicalAccountId() ?: return
+        if (_sessionMode.value != SessionMode.AUTHENTICATED) return
         roomDatabase?.let { db ->
-            ioScope.launch {
+            sessionIoScope.launch {
                 try {
-                    val entity = db.chatMessageDao().getMessageById(msgId)
+                    val entity = db.chatMessageDao().getMessageByIdForOwner(msgId, ownerId)
                     if (entity != null) {
                         db.chatMessageDao().insertMessage(entity.copy(text = newText))
                     }
@@ -1963,10 +2256,12 @@ class EchoTalkRepository private constructor() {
 
     fun clearDMs(recipientId: String) {
         _dms.value = _dms.value + (recipientId to emptyList())
+        val ownerId = resolveCanonicalAccountId() ?: return
+        if (_sessionMode.value != SessionMode.AUTHENTICATED) return
         roomDatabase?.let { db ->
-            CoroutineScope(Dispatchers.IO).launch {
+            sessionIoScope.launch {
                 try {
-                    db.chatMessageDao().deleteConversation(recipientId)
+                    db.chatMessageDao().deleteConversationForOwner(recipientId, ownerId)
                 } catch (e: Exception) {
                     Log.w("EchoTalkRepository", "Error clearing conversation from Room: ${e.message}")
                 }
@@ -1976,10 +2271,16 @@ class EchoTalkRepository private constructor() {
 
     fun archiveConversation(partnerId: String) {
         _archivedPartnerIds.value = _archivedPartnerIds.value + partnerId
+        if (isCloudSyncActive()) {
+            ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, archived = true) }
+        }
     }
 
     fun unarchiveConversation(partnerId: String) {
         _archivedPartnerIds.value = _archivedPartnerIds.value - partnerId
+        if (isCloudSyncActive()) {
+            ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, archived = false) }
+        }
     }
 
     fun isConversationArchived(partnerId: String): Boolean {
@@ -1991,6 +2292,9 @@ class EchoTalkRepository private constructor() {
         clearDMs(partnerId)
         _archivedPartnerIds.value = _archivedPartnerIds.value - partnerId
         _pinnedPartnerIds.value = _pinnedPartnerIds.value - partnerId
+        if (isCloudSyncActive()) {
+            ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, pinned = false, archived = false) }
+        }
         if (_activePartnerId.value == partnerId) {
             _activePartnerId.value = null
         }
@@ -1999,20 +2303,30 @@ class EchoTalkRepository private constructor() {
 
     fun togglePinConversation(partnerId: String): Boolean {
         val currentlyPinned = _pinnedPartnerIds.value.contains(partnerId)
+        val nextPinned = !currentlyPinned
         _pinnedPartnerIds.value = if (currentlyPinned) {
             _pinnedPartnerIds.value - partnerId
         } else {
             _pinnedPartnerIds.value + partnerId
         }
-        return !currentlyPinned
+        if (isCloudSyncActive()) {
+            ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, pinned = nextPinned) }
+        }
+        return nextPinned
     }
 
     fun pinConversation(partnerId: String) {
         _pinnedPartnerIds.value = _pinnedPartnerIds.value + partnerId
+        if (isCloudSyncActive()) {
+            ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, pinned = true) }
+        }
     }
 
     fun unpinConversation(partnerId: String) {
         _pinnedPartnerIds.value = _pinnedPartnerIds.value - partnerId
+        if (isCloudSyncActive()) {
+            ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, pinned = false) }
+        }
     }
 
     fun isConversationPinned(partnerId: String): Boolean {
@@ -2062,19 +2376,22 @@ class EchoTalkRepository private constructor() {
      */
     fun triggerSimulatedTyping(partnerId: String, durationMs: Long = 2500L, responseText: String? = null) {
         if (!_settings.value.typingIndicators) return
-        CoroutineScope(Dispatchers.Main).launch {
+        val expectedOwner = resolveCanonicalAccountId()
+        CoroutineScope(sessionJob + Dispatchers.Main).launch {
             setParticipantTyping(partnerId, true)
             kotlinx.coroutines.delay(durationMs)
             setParticipantTyping(partnerId, false)
-            if (!responseText.isNullOrBlank()) {
+            if (!responseText.isNullOrBlank() && resolveCanonicalAccountId() == expectedOwner) {
                 val user = _users.value.find { it.id == partnerId }
                 val partnerName = user?.name ?: "Partner"
+                val nowMs = System.currentTimeMillis()
                 val incoming = ChatMessage(
-                    id = "msg-${System.currentTimeMillis()}",
+                    id = "msg-$nowMs",
                     sender = partnerName,
                     text = responseText,
                     timestamp = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()),
-                    status = "delivered"
+                    status = "delivered",
+                    expiresAtMillis = nowMs + DM_EXPIRATION_MILLIS
                 )
                 cacheIncomingMessageSuspend(partnerId, incoming)
             }
@@ -2082,11 +2399,23 @@ class EchoTalkRepository private constructor() {
     }
 
     fun restoreConversation(partnerId: String, messages: List<ChatMessage>) {
-        _dms.value = _dms.value + (partnerId to messages)
+        val nowMs = System.currentTimeMillis()
+        val unexpired = filterActiveUnexpiredMessages(messages, nowMs)
+        _dms.value = _dms.value + (partnerId to unexpired)
+        val ownerId = resolveCanonicalAccountId() ?: return
+        if (_sessionMode.value != SessionMode.AUTHENTICATED) return
         roomDatabase?.let { db ->
-            CoroutineScope(Dispatchers.IO).launch {
+            sessionIoScope.launch {
                 try {
-                    val entities = messages.map { LocalChatMessageEntity.fromChatMessage(partnerId, it) }
+                    val entities = unexpired.map {
+                        LocalChatMessageEntity.fromChatMessage(
+                            conversationId = partnerId,
+                            msg = it,
+                            timestampMillis = nowMs,
+                            ownerAccountId = ownerId,
+                            expiresAtMillis = if (it.expiresAtMillis > 0L) it.expiresAtMillis else nowMs + DM_EXPIRATION_MILLIS
+                        )
+                    }
                     db.chatMessageDao().insertMessages(entities)
                 } catch (e: Exception) {
                     Log.w("EchoTalkRepository", "Error restoring conversation to Room: ${e.message}")

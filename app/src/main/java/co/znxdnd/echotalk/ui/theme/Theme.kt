@@ -140,6 +140,39 @@ fun getColorSchemeForTheme(theme: AppTheme): ColorScheme {
             outline = AuroraLightBorder,
             outlineVariant = AuroraLightSelectedSurface
         )
+        AppTheme.AURORA_PULSE -> lightColorScheme(
+            primary = AuroraPulseRoyalBlue,
+            onPrimary = Color.White,
+            primaryContainer = AuroraPulseSurfaceVioletGlass,
+            onPrimaryContainer = Color(0xFF1F165E),
+            secondary = Color(0xFF0099C7),
+            onSecondary = Color.White,
+            secondaryContainer = AuroraPulseSurfaceCyanGlass,
+            onSecondaryContainer = AuroraPulseInkPrimary,
+            tertiary = AuroraPulseMagenta,
+            onTertiary = Color.White,
+            tertiaryContainer = AuroraPulseSurfacePinkGlass,
+            onTertiaryContainer = Color(0xFF5A005E),
+            background = AuroraPulseBgFallback,
+            onBackground = AuroraPulseInkPrimary,
+            surface = AuroraPulseSurfaceCyanGlass,
+            onSurface = AuroraPulseInkPrimary,
+            surfaceVariant = AuroraPulseSurfaceBlueGlass,
+            onSurfaceVariant = AuroraPulseInkSecondary,
+            surfaceBright = Color(0xECF4FDFF),
+            surfaceDim = Color(0xD6DDECFF),
+            surfaceContainerLowest = Color(0xF0FAFEFF),
+            surfaceContainerLow = Color(0xE0EFFBFF),
+            surfaceContainer = Color(0xD8E8F4FF),
+            surfaceContainerHigh = Color(0xD4EBE3FF),
+            surfaceContainerHighest = Color(0xD4DAD6FF),
+            outline = Color(0x99394DFF),
+            outlineVariant = AuroraPulseBorderGlow,
+            error = Color(0xFFD91E5A),
+            onError = Color.White,
+            errorContainer = Color(0xE6FFE0EE),
+            onErrorContainer = Color(0xFF6B002B)
+        )
     }
 }
 

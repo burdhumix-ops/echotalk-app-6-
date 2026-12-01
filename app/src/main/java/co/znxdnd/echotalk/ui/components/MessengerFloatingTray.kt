@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.*
@@ -40,6 +41,11 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import co.znxdnd.echotalk.data.model.ChatMessage
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
 import kotlinx.coroutines.delay
@@ -70,6 +76,7 @@ fun MessengerFloatingTray(
     onUnsend: () -> Unit = {},
     onDelete: () -> Unit = {},
     onTranslate: () -> Unit,
+    onSaveMoment: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -77,6 +84,7 @@ fun MessengerFloatingTray(
     val coroutineScope = rememberCoroutineScope()
     val hapticManager = remember { EchoHapticManager.getInstance(context) }
     val emojis = listOf("❤️", "😆", "😮", "😢", "😡", "👍", "+")
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
 
     // Entrance Spring: cubic-bezier(0.175, 0.885, 0.32, 1.275) over 220ms
     val cubicEasing = CubicBezierEasing(0.175f, 0.885f, 0.32f, 1.275f)
@@ -174,10 +182,11 @@ fun MessengerFloatingTray(
                 // Tier 1: Messenger-style Frosted Glass Emoji Reaction Bar (100% copy)
                 Surface(
                     shape = RoundedCornerShape(32.dp),
-                    color = Color(0xF20F172A),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-                    shadowElevation = 18.dp,
-                    tonalElevation = 8.dp
+                    color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xF20F172A),
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+                    else BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                    shadowElevation = if (isAuroraPulse) 10.dp else 18.dp,
+                    tonalElevation = if (isAuroraPulse) 0.dp else 8.dp
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -241,10 +250,11 @@ fun MessengerFloatingTray(
                 // Tier 2: iOS-Style Frosted Glass Action Window Card
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = Color(0xEB162032), // Deep frosted midnight slate
-                    border = BorderStroke(1.dp, Color(0x3D38BDF8)), // Subtle glowing border
-                    shadowElevation = 24.dp,
-                    tonalElevation = 10.dp,
+                    color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE) else Color(0xEB162032), // Deep frosted midnight slate
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE)
+                    else BorderStroke(1.dp, Color(0x3D38BDF8)), // Subtle glowing border
+                    shadowElevation = if (isAuroraPulse) 12.dp else 24.dp,
+                    tonalElevation = if (isAuroraPulse) 0.dp else 10.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -260,14 +270,15 @@ fun MessengerFloatingTray(
                                 actionId = "edit",
                                 label = "Edit",
                                 icon = Icons.Default.Edit,
-                                defaultIconColor = Color(0xFF38BDF8),
+                                defaultIconColor = if (isAuroraPulse) Color(0xFF0284C7) else Color(0xFF38BDF8),
                                 defaultContainerColor = Color(0x2638BDF8),
                                 isActionPressed = activePressedActionId == "edit",
+                                isAuroraPulse = isAuroraPulse,
                                 onClick = {
                                     handleActionClick("edit", onEdit)
                                 }
                             )
-                            IosActionDivider()
+                            IosActionDivider(isAuroraPulse)
                         }
 
                         // 2. Reply
@@ -278,20 +289,22 @@ fun MessengerFloatingTray(
                             defaultIconColor = Color(0xFF0EA5E9),
                             defaultContainerColor = Color(0x260EA5E9),
                             isActionPressed = activePressedActionId == "reply",
+                            isAuroraPulse = isAuroraPulse,
                             onClick = {
                                 handleActionClick("reply", onReply)
                             }
                         )
-                        IosActionDivider()
+                        IosActionDivider(isAuroraPulse)
 
                         // 3. Copy
                         IosActionRowItem(
                             actionId = "copy",
                             label = "Copy Text",
                             icon = Icons.Default.ContentCopy,
-                            defaultIconColor = Color(0xFF818CF8),
+                            defaultIconColor = if (isAuroraPulse) Color(0xFF4F46E5) else Color(0xFF818CF8),
                             defaultContainerColor = Color(0x26818CF8),
                             isActionPressed = activePressedActionId == "copy",
+                            isAuroraPulse = isAuroraPulse,
                             onClick = {
                                 handleActionClick("copy") {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
@@ -301,60 +314,80 @@ fun MessengerFloatingTray(
                                 }
                             }
                         )
-                        IosActionDivider()
+                        IosActionDivider(isAuroraPulse)
 
                         // 4. Translate
                         IosActionRowItem(
                             actionId = "translate",
                             label = "Translate",
                             icon = Icons.Default.Translate,
-                            defaultIconColor = Color(0xFF10B981),
+                            defaultIconColor = if (isAuroraPulse) Color(0xFF047857) else Color(0xFF10B981),
                             defaultContainerColor = Color(0x2610B981),
                             isActionPressed = activePressedActionId == "translate",
+                            isAuroraPulse = isAuroraPulse,
                             onClick = {
                                 handleActionClick("translate", onTranslate)
                             }
                         )
-                        IosActionDivider()
+                        IosActionDivider(isAuroraPulse)
 
                         // 5. Forward
                         IosActionRowItem(
                             actionId = "forward",
                             label = "Forward",
                             icon = Icons.AutoMirrored.Filled.ArrowForward,
-                            defaultIconColor = Color(0xFFA78BFA),
+                            defaultIconColor = if (isAuroraPulse) Color(0xFF7C3AED) else Color(0xFFA78BFA),
                             defaultContainerColor = Color(0x26A78BFA),
                             isActionPressed = activePressedActionId == "forward",
+                            isAuroraPulse = isAuroraPulse,
                             onClick = {
                                 handleActionClick("forward", onForward)
                             }
                         )
 
+                        if (onSaveMoment != null) {
+                            IosActionDivider(isAuroraPulse)
+                            IosActionRowItem(
+                                actionId = "save_moment",
+                                label = "Save Moment",
+                                icon = Icons.Default.Star,
+                                defaultIconColor = if (isAuroraPulse) Color(0xFF0284C7) else Color(0xFF38BDF8),
+                                defaultContainerColor = Color(0x2638BDF8),
+                                isActionPressed = activePressedActionId == "save_moment",
+                                isAuroraPulse = isAuroraPulse,
+                                onClick = {
+                                    handleActionClick("save_moment", onSaveMoment)
+                                }
+                            )
+                        }
+
                         // 6. Unsend (Only for messages sent by the user) or Delete
                         if (isMe) {
-                            IosActionDivider()
+                            IosActionDivider(isAuroraPulse)
                             IosActionRowItem(
                                 actionId = "unsend",
                                 label = "Unsend Message",
                                 icon = Icons.Default.Undo,
-                                defaultIconColor = Color(0xFFEF4444),
+                                defaultIconColor = if (isAuroraPulse) Color(0xFFDC2626) else Color(0xFFEF4444),
                                 defaultContainerColor = Color(0x26EF4444),
                                 isActionPressed = activePressedActionId == "unsend",
                                 isUnsend = true,
+                                isAuroraPulse = isAuroraPulse,
                                 onClick = {
                                     handleActionClick("unsend", onUnsend)
                                 }
                             )
                         } else {
-                            IosActionDivider()
+                            IosActionDivider(isAuroraPulse)
                             IosActionRowItem(
                                 actionId = "delete",
                                 label = "Delete for Me",
                                 icon = Icons.Default.DeleteOutline,
-                                defaultIconColor = Color(0xFFFB7185),
+                                defaultIconColor = if (isAuroraPulse) Color(0xFFBE123C) else Color(0xFFFB7185),
                                 defaultContainerColor = Color(0x26FB7185),
                                 isActionPressed = activePressedActionId == "delete",
                                 isUnsend = true,
+                                isAuroraPulse = isAuroraPulse,
                                 onClick = {
                                     handleActionClick("delete", onDelete)
                                 }
@@ -371,11 +404,11 @@ fun MessengerFloatingTray(
  * Hairline iOS Divider between action rows.
  */
 @Composable
-private fun IosActionDivider() {
+private fun IosActionDivider(isAuroraPulse: Boolean = false) {
     HorizontalDivider(
         modifier = Modifier.padding(horizontal = 14.dp),
         thickness = 0.5.dp,
-        color = Color.White.copy(alpha = 0.08f)
+        color = if (isAuroraPulse) AuroraPulseInkPrimary.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.08f)
     )
 }
 
@@ -391,6 +424,7 @@ private fun IosActionRowItem(
     defaultContainerColor: Color,
     isActionPressed: Boolean,
     isUnsend: Boolean = false,
+    isAuroraPulse: Boolean = false,
     onClick: () -> Unit
 ) {
     // Dynamic color shift:
@@ -415,9 +449,10 @@ private fun IosActionRowItem(
     }
 
     val targetTextColor = when {
-        isActionPressed && isUnsend -> Color(0xFFFCA5A5)
-        isActionPressed -> Color(0xFF86EFAC)
-        isUnsend -> Color(0xFFF87171)
+        isActionPressed && isUnsend -> if (isAuroraPulse) Color(0xFF991B1B) else Color(0xFFFCA5A5)
+        isActionPressed -> if (isAuroraPulse) Color(0xFF065F46) else Color(0xFF86EFAC)
+        isUnsend -> if (isAuroraPulse) Color(0xFFB91C1C) else Color(0xFFF87171)
+        isAuroraPulse -> AuroraPulseInkPrimary
         else -> Color.White
     }
 

@@ -175,3 +175,49 @@ val AuroraSemanticError = Color(0xFFE5484D)
 val AuroraSemanticSuccess = Color(0xFF239B69)
 val AuroraSemanticWarning = Color(0xFFD99427)
 
+// -------------------------------------------------------------
+// 10. AURORA PULSE — FULL-SCREEN LIVING GRADIENT PALETTE
+// -------------------------------------------------------------
+val AuroraPulseTurquoise = Color(0xFF00CFC5)
+val AuroraPulseAqua = Color(0xFF00E0D0)
+val AuroraPulseCyan = Color(0xFF00C8F4)
+val AuroraPulseSkyBlue = Color(0xFF24ADFF)
+val AuroraPulseElectricBlue = Color(0xFF1689FF)
+val AuroraPulseRoyalBlue = Color(0xFF394DFF)
+val AuroraPulseViolet = Color(0xFF8245F5)
+val AuroraPulsePurple = Color(0xFFA12AFF)
+val AuroraPulseMagenta = Color(0xFFE000D6)
+val AuroraPulsePink = Color(0xFFF000C8)
+
+// Coordinated high-contrast inks (deep sapphire & indigo — zero black/grey defaults)
+val AuroraPulseInkPrimary = Color(0xFF0A1D47)
+val AuroraPulseInkSecondary = Color(0xFF263E7A)
+val AuroraPulseInkMuted = Color(0xFF3E5596)
+
+// Bright luminous fallback & multi-tint frosted glass surfaces (cyan, blue, violet, pink)
+val AuroraPulseBgFallback = Color(0xFFC2F5FF)
+val AuroraPulseSurfaceCyanGlass = Color(0xD4EEFCFF)
+val AuroraPulseSurfaceBlueGlass = Color(0xCAE3F0FF)
+val AuroraPulseSurfaceVioletGlass = Color(0xCCEDE3FF)
+val AuroraPulseSurfacePinkGlass = Color(0xC9FCE2FA)
+val AuroraPulseDialogGlass = Color(0xEDF1FCFF)
+
+// Soft luminous edges & ambient colored glows (zero heavy black shadows)
+val AuroraPulseBorderGlow = Color(0xB3FFFFFF)
+val AuroraPulseBorderCyan = Color(0x7300C8F4)
+val AuroraPulseBorderViolet = Color(0x738245F5)
+val AuroraPulseShadowGlow = Color(0x47394DFF)
+
+val AuroraPulseMainGradient = Brush.horizontalGradient(
+    listOf(AuroraPulseCyan, AuroraPulseElectricBlue, AuroraPulseViolet, AuroraPulseMagenta)
+)
+val AuroraPulseLivingSpectrumGradient = Brush.linearGradient(
+    listOf(
+        AuroraPulseTurquoise,
+        AuroraPulseCyan,
+        AuroraPulseElectricBlue,
+        AuroraPulseViolet,
+        AuroraPulseMagenta
+    )
+)
+

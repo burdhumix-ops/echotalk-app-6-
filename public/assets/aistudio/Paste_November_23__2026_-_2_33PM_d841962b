@@ -1,0 +1,1512 @@
+CHARACTER PHYSICS, FULL-BODY MOVEMENT, CLIMBING, CONTACT, ANIMATION AND BEHAVIOURAL REALISM — COMPLETE REWORK
+
+Rework the existing character movement and animation implementation to achieve significantly more natural, physically connected, expressive and intelligent movement.
+
+The current character has improved, but it still feels like an animated model rather than a genuinely living 3D creature. Movement, body mechanics, climbing, gripping, physical interaction, animation and emotional expression still need stronger integration.
+
+Inspect and improve the existing implementation, particularly:
+
+- "PhysicsWorld.kt"
+- "Character3DRenderer.kt"
+- "PixarCharacterPartsRenderer.kt"
+- "CharacterSceneGraph.kt"
+- "ClimbingController.kt"
+- "ClimbingForceModels.kt"
+- "BalanceRecoverySystem.kt"
+- "LayeredAnimationPipeline.kt"
+- "LivingWorldEngine.kt"
+- "PhysicalInteractionSystem.kt"
+- "CharacterController.kt"
+
+Also inspect the actual related classes, interfaces, movement calculations, rendering transformations, interaction systems and call chains connected to these files.
+
+Do not assume a subsystem works simply because its class exists. Trace the actual data flow from the movement decision to physics calculations, resulting displacement, joint movement, rendering and final visible behaviour.
+
+The goal is to make the existing character feel like a highly expressive, physically connected, dimensional animated creature with the quality of movement, appeal, timing and personality found in high-quality animated films.
+
+---
+
+1. REBUILD THE MOVEMENT FOUNDATION AROUND REAL DISPLACEMENT
+
+The most important requirement is that every physical movement must result in actual displacement.
+
+The character must never merely play a walking, climbing, jumping, grabbing or falling animation while its physical body remains stationary or moves independently of the animation.
+
+Establish one authoritative movement pipeline.
+
+Every physical movement must be derived from the appropriate combination of:
+
+- Position.
+- Displacement.
+- Velocity.
+- Acceleration.
+- Applied forces.
+- Impulses.
+- Gravity.
+- Contact constraints.
+- Collision response.
+- Joint constraints.
+- Momentum.
+- Angular movement.
+- Ground support.
+- Grip support.
+- Physical action constraints.
+
+Implement a consistent integration model.
+
+For each physics step:
+
+1. Read the current physical state.
+2. Collect forces and impulses.
+3. Calculate acceleration.
+4. Update velocity.
+5. Calculate displacement.
+6. Resolve collision and contact constraints.
+7. Correct invalid penetration.
+8. Update physical position and rotation.
+9. Update contact states.
+10. Update body mechanics and joint constraints.
+11. Produce the final physical state for animation and rendering.
+
+Use a stable fixed timestep for physics and interpolate between physics states for rendering.
+
+Implement correct unit consistency throughout the system.
+
+Ensure force, mass, acceleration, velocity, displacement, torque, angular velocity, joint force and gravity calculations use consistent conventions.
+
+Investigate and fix:
+
+- Displacement being calculated but not applied.
+- Root movement being overwritten by animation.
+- Animation moving the character independently of physics.
+- Physics moving the root while limbs remain visually disconnected.
+- Double application of displacement.
+- Conflicting position updates.
+- Incorrect local/world coordinate conversion.
+- Inconsistent timestep usage.
+- Movement speed being independent of actual velocity.
+- Sudden position corrections.
+- Movement snapping.
+- Incorrect gravity direction.
+- Stale contact data.
+- Incorrect collision response.
+- Position drift.
+- Floating-point instability.
+- Velocity being reset during state transitions.
+- Momentum being lost unnecessarily.
+
+There must be one authoritative source of truth for the character's physical state.
+
+"CharacterController", "PhysicsWorld", "AnimationDirector", "CharacterSceneGraph" and "Character3DRenderer" must never independently control conflicting position or rotation values.
+
+Animation must not secretly teleport or reposition the physical character.
+
+---
+
+2. CREATE A COMPLETE PHYSICAL BODY STATE
+
+Upgrade the existing "CharacterSceneGraph", "CharacterRig" and "CharacterController" into a unified physical body representation.
+
+Create or improve a central "CharacterPhysicalState" containing the appropriate state information:
+
+- World position.
+- Root orientation.
+- Linear velocity.
+- Angular velocity.
+- Linear acceleration.
+- Angular acceleration.
+- Center of mass.
+- Mass distribution.
+- Current support state.
+- Ground contacts.
+- Hand contacts.
+- Foot contacts.
+- Grip state.
+- Current movement direction.
+- Current facing direction.
+- Balance state.
+- Movement intent.
+- Current physical action.
+- Current animation state.
+- Previous physics state.
+- Current physics state.
+
+Ensure the physical state can be updated, copied, interpolated and restored safely.
+
+Every system should consume the same physical state instead of maintaining conflicting independent versions.
+
+Implement appropriate state validation to prevent NaN values, infinite velocities, invalid rotations, impossible joint values or corrupted positions.
+
+---
+
+3. FULL ANATOMICAL ARTICULATION AND BODY CONNECTIVITY
+
+Improve the character's body construction and articulation so it does not resemble a box with stick limbs.
+
+The character must have a visually and mechanically connected body.
+
+Improve:
+
+Torso
+
+- Pelvis.
+- Waist.
+- Lower torso.
+- Upper torso.
+- Chest.
+- Ribcage region.
+- Spine articulation.
+- Shoulder connection.
+- Natural torso bending and twisting.
+
+Arms
+
+- Shoulder articulation.
+- Upper arm.
+- Elbow.
+- Forearm.
+- Wrist.
+- Palm.
+- Thumb.
+- Fingers.
+
+Legs
+
+- Hip articulation.
+- Thigh.
+- Knee.
+- Lower leg.
+- Ankle.
+- Heel.
+- Foot.
+- Toe region.
+
+Head
+
+- Neck.
+- Head rotation.
+- Eye direction.
+- Eyebrow articulation.
+- Mouth articulation.
+- Facial expression.
+
+Implement a hierarchical skeletal relationship.
+
+Every child joint must inherit the correct parent transform.
+
+Use local joint transformations rather than independently moving every body part in screen coordinates.
+
+Implement:
+
+- Joint constraints.
+- Anatomical range limits.
+- Smooth rotation.
+- Coordinated joint motion.
+- Two-bone IK.
+- Multi-joint IK where required.
+- Joint stabilization.
+- Pose blending.
+- Joint-aware movement.
+- Anatomically connected limb trajectories.
+
+When the torso bends, arms and head must react appropriately.
+
+When a shoulder moves, the elbow, wrist and hand must remain connected.
+
+When the hip rotates, the leg must follow correctly.
+
+When the character turns, its body must rotate coherently instead of simply changing the order or position of rendered shapes.
+
+Prevent:
+
+- Detached limbs.
+- Disconnected joints.
+- Body intersections.
+- Impossible limb bending.
+- Sudden joint snapping.
+- Arms stretching excessively.
+- Feet rotating unnaturally.
+- Hands drifting away from grip targets.
+- Body parts changing depth independently in ways that destroy anatomical continuity.
+
+---
+
+4. IMPROVE THE EXISTING 3D RENDERER AND DEPTH SYSTEM
+
+The current renderer uses a custom projected drawing approach with 3D-inspired coordinates, depth ordering and stylized body parts.
+
+Improve this existing renderer while understanding its limitations.
+
+Investigate whether the current approach can reliably support the required movement, rotation, depth, contact and anatomical articulation.
+
+Improve:
+
+- Perspective consistency.
+- Depth relationships.
+- Camera projection.
+- Body volume.
+- Surface shading.
+- Joint continuity.
+- Occlusion.
+- Rotation.
+- Silhouette.
+- Multi-angle rendering.
+- Limb positioning.
+- Body part overlap.
+- Facial feature positioning.
+- Lighting consistency.
+
+Ensure the character can face different directions and move in three-dimensional space without the body becoming visually flattened, distorted or incorrectly assembled.
+
+The character should remain visually recognizable during:
+
+- Front-facing movement.
+- Three-quarter rotation.
+- Side movement.
+- Turning away.
+- Climbing.
+- Hanging.
+- Reaching.
+- Jumping.
+- Falling.
+- Sitting.
+- Lying down.
+- Rolling or recovering.
+- Moving across different screen regions.
+
+Evaluate whether the existing custom renderer is sufficient for the desired character quality.
+
+If a limitation is inherent to the existing renderer, identify it honestly and implement the best compatible improvement without silently replacing the rendering architecture or introducing a new rendering engine.
+
+Maintain the existing character design, visual identity and application UI.
+
+---
+
+5. IMPLEMENT REAL WALKING AND RUNNING BODY MECHANICS
+
+Walking and running must be generated from physical movement and coordinated foot placement.
+
+The character must actually move through the world.
+
+Implement a locomotion system that considers:
+
+- Desired direction.
+- Desired speed.
+- Current velocity.
+- Acceleration.
+- Deceleration.
+- Ground contact.
+- Foot support.
+- Stride length.
+- Step timing.
+- Hip rotation.
+- Knee bending.
+- Ankle movement.
+- Foot lift.
+- Foot contact.
+- Push-off.
+- Body weight transfer.
+- Center of mass.
+- Torso stabilization.
+- Arm swing.
+- Head stabilization.
+- Turning.
+- Momentum.
+
+Walking should have a recognizable sequence:
+
+1. Shift body weight toward the supporting foot.
+2. Unload the opposite foot.
+3. Lift the moving foot.
+4. Swing it forward through a natural trajectory.
+5. Place it at an appropriate target.
+6. Establish ground contact.
+7. Transfer weight.
+8. Push off through the previous supporting foot.
+9. Continue alternating.
+
+Foot placement must be derived from actual body movement and available ground geometry.
+
+Implement foot locking or equivalent support constraints during stance.
+
+The supporting foot should not slide across the surface while the body moves over it.
+
+When running, modify stride, movement speed, body lean, arm movement, flight phases, foot contact timing and impact absorption appropriately.
+
+When turning, the character should adjust foot placement, rotate its hips and torso, and gradually change orientation.
+
+When stopping, decelerate naturally.
+
+The character should not abruptly freeze in the middle of a stride.
+
+Allow the final step to complete, stabilize the body, and settle into a natural idle posture.
+
+---
+
+6. REACHING AND ARM MOVEMENT
+
+Reaching must be a physically coordinated action.
+
+Create or improve a "ReachController" that calculates:
+
+- Reachable targets.
+- Shoulder orientation.
+- Arm trajectory.
+- Elbow position.
+- Wrist orientation.
+- Hand orientation.
+- Finger pose.
+- Torso compensation.
+- Balance compensation.
+- Contact distance.
+- Reach failure.
+
+A reaching action should include:
+
+1. Target detection.
+2. Target selection.
+3. Head and eye orientation toward the target.
+4. Anticipatory body movement.
+5. Shoulder movement.
+6. Upper-arm movement.
+7. Elbow articulation.
+8. Forearm movement.
+9. Wrist alignment.
+10. Hand movement.
+11. Finger preparation.
+12. Contact.
+13. Interaction.
+14. Release or withdrawal.
+15. Recovery to a comfortable posture.
+
+The torso must compensate when a target is outside comfortable reach.
+
+The character must not extend its arm indefinitely or stretch its body unrealistically.
+
+If the target is unreachable, the character must reposition its body or abandon the reach.
+
+---
+
+7. REAL GRABBING AND CONTACT-BASED GRIP
+
+Upgrade the existing grip system to produce actual hand-to-surface interaction.
+
+Use the existing live-world geometry, SurfaceRegistry, EnvironmentScanner and registered UI surfaces.
+
+Do not create additional UI components, invisible platforms, fake surfaces or new interaction objects to make the character's behaviour easier.
+
+A grip should only occur when:
+
+- The surface is eligible.
+- The target is reachable.
+- The hand trajectory is unobstructed.
+- The contact position is valid.
+- The hand orientation is appropriate.
+- The grip can be established.
+
+Create or improve:
+
+- "GripTargetEvaluator".
+- "GripPointResolver".
+- "HandReachPlanner".
+- "HandContactSolver".
+- "HandGripController".
+- "FingerArticulationController".
+- "GripConstraint".
+- "GripStabilityEvaluator".
+- "GripReleaseController".
+
+Implement contact-aware gripping.
+
+The hand must physically approach the target.
+
+The palm must orient toward the surface.
+
+The fingers should curl or wrap appropriately where the geometry permits.
+
+The wrist and forearm should align with the gripping action.
+
+Once the grip is established, create a stable constraint between the hand and the target.
+
+The grip should influence body movement.
+
+If the character pulls, the force must propagate through:
+
+- Fingers.
+- Hand.
+- Wrist.
+- Forearm.
+- Elbow.
+- Upper arm.
+- Shoulder.
+- Torso.
+
+The body should respond to the force.
+
+Prevent:
+
+- Hands passing through surfaces.
+- Gripping before contact.
+- Hands attaching to unreachable locations.
+- Grip teleportation.
+- Infinite arm stretching.
+- Unsupported grips.
+- Grip targets moving incorrectly with the character.
+- Release snapping.
+- Repeated grip attempts without cooldown.
+
+If a grip cannot be established, provide an appropriate physical response and recovery.
+
+---
+
+8. REAL CLIMBING — COMPLETE PHYSICAL ACTION, NOT AN ANIMATION
+
+Rebuild the existing "ClimbingController" execution pipeline.
+
+The character must literally climb through the existing environment using its hands, arms, legs, body weight, grip and displacement.
+
+Climbing must not be a predefined upward animation or root-position movement with climbing poses layered over it.
+
+Implement a complete climbing system using the existing environment geometry.
+
+The character must:
+
+A. Inspect the environment
+
+Identify:
+
+- Reachable surfaces.
+- Valid edges.
+- Potential hand placements.
+- Potential foot placements.
+- Existing support points.
+- Surface orientation.
+- Available space.
+- Obstacles.
+- Reachability.
+- Stability.
+- Movement feasibility.
+
+B. Plan the climb
+
+Determine:
+
+- The next reachable grip.
+- The current supporting grip.
+- The next foot placement.
+- The required body orientation.
+- The center-of-mass trajectory.
+- The necessary weight transfer.
+- Whether the next action is physically feasible.
+
+Do not select unreachable grip points.
+
+C. Reach and establish contact
+
+Move the hand through a continuous physical trajectory.
+
+Coordinate the shoulder, elbow, wrist, hand and fingers.
+
+Detect actual contact.
+
+Establish grip only after successful contact.
+
+D. Transfer weight
+
+Before releasing an existing support:
+
+- Determine whether the new support is stable.
+- Transfer body weight.
+- Reposition the center of mass.
+- Adjust the torso.
+- Stabilize the supporting arm or foot.
+
+Never release the only valid support without an appropriate transition or recovery.
+
+E. Pull the body
+
+Apply pulling force through the gripping arm.
+
+The shoulder must generate the movement.
+
+The elbow should flex.
+
+The torso should move toward the grip.
+
+The pelvis should respond.
+
+The body should gain actual displacement.
+
+The feet should reposition to assist the movement.
+
+The character should visibly use its body weight and physical mechanics to climb.
+
+F. Reposition
+
+Move the free hand to the next reachable grip.
+
+Move the feet to available support points.
+
+Adjust body orientation.
+
+Recalculate stability.
+
+G. Continue climbing
+
+Repeat the physical process of reaching, gripping, transferring weight, pulling, lifting, repositioning and stabilizing.
+
+H. Pull over an edge
+
+When climbing onto a surface:
+
+- Establish sufficient upper support.
+- Pull the torso toward the edge.
+- Raise the center of mass.
+- Rotate the pelvis appropriately.
+- Bring a leg over when reachable.
+- Shift weight onto the upper surface.
+- Establish new foot support.
+- Complete the transition to standing or crawling.
+
+The body must physically move over the edge.
+
+Do not teleport it to the upper surface.
+
+I. Handle failed climbing
+
+When the character cannot find a valid grip:
+
+- Search another reachable location.
+- Reposition.
+- Attempt a different movement strategy.
+- Stop the attempt if the surface is not climbable.
+
+When grip fails:
+
+- Recalculate support.
+- Respond to gravity.
+- Attempt recovery only when valid support is reachable.
+- Otherwise fall naturally.
+
+Climbing must be a continuous physical process with actual displacement, support, gravity, force and coordinated articulation.
+
+---
+
+9. HANGING, SWINGING AND SUSPENSION
+
+Implement natural hanging behaviour.
+
+When the character hangs from a grip:
+
+- The gripping hand remains attached to the contact point.
+- The arm supports the body.
+- The torso hangs according to gravity.
+- The pelvis moves beneath the supporting point.
+- Legs hang naturally.
+- Knees can bend.
+- Feet can reposition.
+- The body responds to movement and momentum.
+
+Implement appropriate pendulum-like motion when the character changes position or receives a movement impulse.
+
+Use damped oscillation rather than arbitrary repeated swinging animations.
+
+The character should be able to:
+
+- Hang.
+- Adjust its grip.
+- Reposition the free hand.
+- Move its legs.
+- Swing within physically reasonable limits.
+- Attempt to reach another grip.
+- Release.
+- Fall.
+- Recover where support is available.
+
+Prevent unnatural rotation, uncontrolled oscillation, impossible grip movement and rigid hanging poses.
+
+---
+
+10. PULLING, LIFTING AND FORCE-BASED BODY MOVEMENT
+
+Create a unified physical action system for pulling, lifting, pushing and body-weight movement.
+
+The character must behave as though its body has mass.
+
+Implement:
+
+- Force application points.
+- Joint torque approximations.
+- Lever mechanics.
+- Body-weight distribution.
+- Center-of-mass movement.
+- Supporting contact forces.
+- Force limits.
+- Friction.
+- Spring-damped constraints.
+- Momentum.
+- Physical effort.
+- Stabilization.
+
+When pulling:
+
+- The grip point remains stable.
+- The shoulder moves appropriately.
+- The elbow flexes.
+- The torso leans toward the force.
+- The pelvis adjusts.
+- The body moves according to the applied force.
+- The supporting limbs compensate.
+- The character regains balance when the pull ends.
+
+When pushing:
+
+- The hand establishes contact.
+- The arm extends.
+- The torso leans toward the target.
+- The body applies force.
+- The character's own position may change in response to the applied force.
+
+When lifting its own body:
+
+- Calculate support.
+- Apply the necessary force.
+- Move the center of mass.
+- Coordinate arms, torso and legs.
+- Generate actual vertical displacement.
+- Respond to gravity.
+- Stabilize afterward.
+
+Physical effort should be visible through movement, not through an arbitrary shaking animation.
+
+---
+
+11. JUMPING, AIRBORNE MOVEMENT AND FALLING
+
+Implement a complete displacement-driven airborne system.
+
+Jump preparation
+
+- Lower the center of mass.
+- Flex the knees.
+- Adjust torso posture.
+- Position the arms.
+- Anticipate the jump.
+
+Takeoff
+
+- Generate an appropriate impulse.
+- Extend the legs.
+- Apply actual upward displacement.
+- Preserve appropriate horizontal momentum.
+
+Airborne
+
+- Apply gravity continuously.
+- Preserve and update velocity.
+- Allow body rotation.
+- Coordinate arm and leg positioning.
+- Stabilize the head.
+- React to trajectory.
+
+Falling
+
+Falling must occur when support is lost or the physical state requires it.
+
+The character must not play a falling animation while remaining physically supported.
+
+Landing
+
+- Detect contact.
+- Calculate impact.
+- Flex the legs.
+- Compress the body.
+- Absorb the force.
+- Transfer weight.
+- Stabilize.
+- Recover naturally.
+
+Ensure there is no sudden teleportation between airborne and grounded positions.
+
+---
+
+12. SITTING, LYING DOWN, RESTING AND GETTING UP
+
+Improve all stationary body actions.
+
+Implement physically coordinated:
+
+- Sitting.
+- Crouching.
+- Kneeling.
+- Lying down.
+- Sleeping.
+- Resting.
+- Getting up.
+- Rolling to another position.
+- Stretching.
+- Recovering from an awkward posture.
+
+The character must reach these positions through actual body movement.
+
+When sitting:
+
+- Reposition the feet.
+- Bend the knees.
+- Move the pelvis.
+- Lower the center of mass.
+- Stabilize the torso.
+- Coordinate arms.
+
+When lying down:
+
+- Lower the body.
+- Rotate the torso.
+- Reposition the legs.
+- Adjust arms.
+- Establish surface contact.
+
+When getting up:
+
+- Move the limbs into supporting positions.
+- Shift the center of mass.
+- Push against the supporting surface.
+- Generate actual upward displacement.
+- Extend the legs.
+- Stabilize.
+
+Do not snap between standing, sitting, lying and sleeping poses.
+
+---
+
+13. BALANCE, CENTER OF MASS AND RECOVERY
+
+Upgrade "BalanceRecoverySystem" into a continuous whole-body balance controller.
+
+Evaluate:
+
+- Center of mass.
+- Support polygon.
+- Contact points.
+- Contact quality.
+- Body orientation.
+- Velocity.
+- Momentum.
+- External forces.
+- Grip support.
+- Foot support.
+- Stability margins.
+
+Use appropriate balance correction through:
+
+- Foot placement.
+- Torso rotation.
+- Hip movement.
+- Arm positioning.
+- Joint adjustment.
+- Controlled changes in center of mass.
+
+Balance must not be achieved by simply snapping the root to a stable position.
+
+When the character loses balance:
+
+- Detect the instability.
+- Identify possible recovery actions.
+- Move its arms.
+- Reposition its feet.
+- Rotate its torso.
+- Shift its weight.
+- Use available grips.
+- Recover if possible.
+
+When recovery is not possible, allow a physically consistent fall.
+
+---
+
+14. HIGH-QUALITY ANIMATION PRINCIPLES
+
+Upgrade the existing "LayeredAnimationPipeline" to produce smooth, emotionally expressive, physically coordinated movement.
+
+Apply animation principles consistently:
+
+Anticipation
+
+The body prepares before performing a major movement.
+
+Follow-through
+
+Body parts continue moving after the main action ends, within physically reasonable limits.
+
+Overlapping action
+
+The head, torso, arms and legs do not all start and stop simultaneously.
+
+Weight
+
+Every movement communicates body mass.
+
+Balance
+
+Posture adjusts to the current movement and support.
+
+Timing
+
+Movement speed, pauses, acceleration and action duration vary according to context and personality.
+
+Arcs
+
+Hands, feet, head and torso follow smooth natural trajectories.
+
+Squash and stretch
+
+Use controlled stylized deformation where supported by the existing character representation, without damaging anatomy.
+
+Secondary motion
+
+Hair, ears, hands, feet, clothing and flexible body elements respond to movement and momentum.
+
+Asymmetry
+
+Avoid mechanically mirrored movement unless the action requires symmetry.
+
+Silhouette
+
+Maintain readable body poses from different angles.
+
+Motion transitions
+
+Blend movement states smoothly.
+
+Prevent sudden pose changes, rigid transitions, excessive bouncing, robotic repetition, floating and unnatural oscillation.
+
+The character should have a clear sense of anticipation, action, reaction and recovery.
+
+---
+
+15. FULL-BODY EMOTIONAL EXPRESSION
+
+Upgrade "EmotionController" so emotions affect the entire character rather than only the face.
+
+Each emotional state must influence:
+
+- Facial expression.
+- Eye movement.
+- Gaze.
+- Head orientation.
+- Neck posture.
+- Torso posture.
+- Arm position.
+- Hand gestures.
+- Leg posture.
+- Movement speed.
+- Movement amplitude.
+- Acceleration.
+- Pauses.
+- Reaction time.
+- Animation timing.
+- Interaction choices.
+
+Implement distinct physical personalities for:
+
+Curiosity
+
+- Lean toward objects.
+- Tilt the head.
+- Move closer.
+- Observe.
+- Reach.
+- Inspect.
+- Pause before interacting.
+
+Excitement
+
+- More energetic posture.
+- Faster gestures.
+- Greater movement amplitude.
+- Quick anticipation.
+- Enthusiastic reactions.
+- Expressive head and arm movement.
+
+Shyness
+
+- Reduced movement amplitude.
+- Slightly withdrawn posture.
+- Hesitant reaching.
+- Subtle gaze changes.
+- Small self-comfort gestures.
+
+Confusion
+
+- Head tilts.
+- Pauses.
+- Uneven posture.
+- Repeated observation.
+- Uncertain movement.
+
+Relaxation
+
+- Loose posture.
+- Gentle breathing.
+- Slower transitions.
+- Reduced muscular tension.
+- Comfortable weight shifting.
+
+Frustration
+
+- Brief tension.
+- Controlled stronger gestures.
+- Pauses.
+- Physical release of tension.
+- Appropriate recovery.
+
+Sleepiness
+
+- Slower movement.
+- Drooping posture.
+- Reduced activity.
+- Slower reactions.
+- Natural head and body settling.
+
+Surprise
+
+- Rapid attention shift.
+- Brief recoil.
+- Head movement.
+- Follow-up observation.
+
+Playfulness
+
+- Energetic movement.
+- Expressive gestures.
+- Curiosity-driven exploration.
+- Spontaneous but contextually appropriate reactions.
+
+Blend emotional states gradually.
+
+Avoid sudden emotional snapping, constant exaggerated motion or repetitive expressions.
+
+---
+
+16. GAZE, HEAD TRACKING AND ATTENTION
+
+Improve "GazeController", "AttentionController" and head orientation logic.
+
+The character should maintain coherent attention.
+
+When observing a target:
+
+1. Detect the target.
+2. Evaluate its importance.
+3. Shift the eyes.
+4. Turn the head.
+5. Adjust the neck.
+6. Adjust the torso when necessary.
+7. Maintain attention appropriately.
+8. Look away naturally when attention ends.
+
+Use attention priorities for:
+
+- User touch.
+- Nearby interactive components.
+- Moving UI elements.
+- Newly appearing elements.
+- Important interactions.
+- Environmental changes.
+- The character's current action.
+
+Implement smooth gaze transitions, eye movement limits, head rotation limits, natural attention switching and personality-dependent observation.
+
+Avoid staring constantly at one location or rapidly moving the eyes without purpose.
+
+---
+
+17. BREATHING, BLINKING AND MICRO-MOVEMENT
+
+Improve idle behaviour so the character feels alive even when not performing an obvious action.
+
+Implement coordinated:
+
+- Breathing.
+- Blinking.
+- Eye focus.
+- Small head movements.
+- Neck adjustments.
+- Shoulder movement.
+- Weight shifting.
+- Hand relaxation.
+- Finger movement.
+- Facial micro-expressions.
+- Postural adjustments.
+
+Breathing should affect the chest, shoulders and torso subtly.
+
+Blink timing should vary naturally.
+
+Idle movement should be context-dependent and not overly repetitive.
+
+Allow the character to be genuinely still when appropriate.
+
+Do not create an endless loop of exaggerated movement.
+
+---
+
+18. ENVIRONMENTAL AWARENESS AND PHYSICAL INTERACTION
+
+Improve "EnvironmentScanner", "SurfaceRegistry", "InteractionDiscoveryEngine" and "PhysicalInteractionSystem".
+
+The character must use the existing live UI environment.
+
+Identify:
+
+- Available surfaces.
+- Surface boundaries.
+- Reachable areas.
+- Interactable geometry.
+- Obstacles.
+- Contact opportunities.
+- Movement space.
+- Support locations.
+- Current target.
+- Existing physical constraints.
+
+Use actual current geometry rather than stale positions.
+
+Update geometry when:
+
+- The layout changes.
+- The screen resizes.
+- The device rotates.
+- A component moves.
+- A list scrolls.
+- A panel opens.
+- A panel closes.
+- The character moves.
+
+Implement safe spatial planning.
+
+Prevent:
+
+- Passing through UI elements.
+- Clipping.
+- Impossible reaching.
+- Reaching through obstacles.
+- Moving to unavailable surfaces.
+- Stale interaction targets.
+- Unstable contact.
+- Invalid movement trajectories.
+
+Only interact with existing components that are registered and eligible for interaction.
+
+Do not add new UI components or modify the application's UI to create more interaction opportunities.
+
+---
+
+19. PHYSICAL OBJECT INTERACTION
+
+Improve the existing "PhysicalInteractionSystem" and object interaction architecture.
+
+For already registered physical objects, implement coordinated:
+
+- Observation.
+- Approach.
+- Reaching.
+- Contact.
+- Grabbing.
+- Holding.
+- Pushing.
+- Pulling.
+- Lifting.
+- Carrying.
+- Repositioning.
+- Releasing.
+
+Objects must respond to appropriate forces, momentum, friction, gravity and collision.
+
+The character must respond to the object's weight and movement.
+
+When holding an object:
+
+- The hand remains connected.
+- The arm adjusts.
+- The torso compensates.
+- The center of mass changes.
+- Balance is maintained.
+- Movement adjusts appropriately.
+
+When releasing:
+
+- The object receives appropriate release velocity.
+- Gravity applies.
+- Contact and collision are resolved.
+- The character's hand and arm recover naturally.
+
+Do not spawn additional objects or introduce new UI components.
+
+---
+
+20. AUTONOMOUS BEHAVIOUR AND ACTION INTELLIGENCE
+
+Upgrade "LivingWorldEngine", "BehaviourEngine", "BehaviourScheduler", "InteractionDiscoveryEngine" and "PersonalityEngine".
+
+The character must decide what actions are physically possible before attempting them.
+
+Each action must have:
+
+- Preconditions.
+- Reachability.
+- Required support.
+- Required contacts.
+- Target.
+- Action plan.
+- Physical feasibility.
+- Duration estimate.
+- Energy or activity cost.
+- Cooldown.
+- Failure conditions.
+- Recovery.
+- Completion conditions.
+
+Use a physical action planner rather than choosing animations randomly.
+
+For example, when choosing to climb:
+
+1. Evaluate whether climbing is possible.
+2. Find a valid reachable surface.
+3. Determine the required grips.
+4. Evaluate stability.
+5. Plan the movement.
+6. Execute the first physical action.
+7. Observe the result.
+8. Recalculate.
+9. Continue or abort.
+
+The character should not attempt impossible actions repeatedly.
+
+Implement personality variation without sacrificing physical correctness.
+
+Personality may affect:
+
+- Curiosity.
+- Playfulness.
+- Activity.
+- Caution.
+- Confidence.
+- Exploration.
+- Attention.
+- Gesture style.
+- Action preference.
+- Reaction timing.
+
+Personality must influence behaviour naturally rather than being represented by a random number attached to every animation.
+
+---
+
+21. PHYSICS STABILITY AND CONSTRAINT SOLVING
+
+Improve the existing physics system to support stable articulated movement.
+
+Investigate and correct:
+
+- Constraint instability.
+- Excessive spring stiffness.
+- Incorrect damping.
+- Penetration.
+- Oscillation.
+- Explosive force accumulation.
+- Unbounded velocity.
+- Incorrect force application.
+- Conflicting contact constraints.
+- Joint stretching.
+- Grip instability.
+- Incorrect mass distribution.
+- Inconsistent physics and animation timesteps.
+- Repeated corrections that cause jitter.
+
+Use stable constraint solving and physically appropriate damping.
+
+Apply limits to forces, velocities, angular velocities, joint ranges and correction magnitudes where appropriate.
+
+Do not hide instability by snapping the character to a desired pose or position.
+
+The system should preserve physical continuity wherever possible.
+
+---
+
+22. RENDERING AND PHYSICS MUST REMAIN SYNCHRONIZED
+
+Create a strict pipeline:
+
+"Environment Update → Behaviour Decision → Action Planner → Physics Step → Contact Resolution → Body Pose Solver → Animation Blending → Render Interpolation → Character Rendering"
+
+The physical simulation must determine the actual movement.
+
+The body pose solver must adapt the skeleton to that movement.
+
+Animation layers must complement physical movement instead of overriding it.
+
+The renderer must display the resulting body state.
+
+Implement a clear ownership model for:
+
+- Root position.
+- Root rotation.
+- Joint rotations.
+- Limb positions.
+- Hand positions.
+- Foot positions.
+- Contact states.
+- Grip states.
+- Animation blending.
+
+Ensure there are no competing position or pose writers.
+
+---
+
+23. PERFORMANCE ON ANDROID
+
+The system must remain smooth and stable on Android.
+
+Optimize:
+
+- Physics timestep.
+- Constraint solver iterations.
+- Collision queries.
+- IK calculations.
+- Skeletal transforms.
+- Surface detection.
+- Rendering.
+- Object allocation.
+- Animation blending.
+- Behaviour scheduling.
+- Background processing.
+
+Use adaptive simulation quality where appropriate.
+
+Under performance pressure, reduce expensive secondary calculations, decorative effects, nonessential animation layers or solver precision gradually.
+
+Preserve the essential systems:
+
+- Displacement.
+- Gravity.
+- Contact.
+- Collision.
+- Grip.
+- Climbing.
+- Joint continuity.
+- Body movement.
+- Balance.
+
+Avoid changing behaviour abruptly when performance mode changes.
+
+Respect lifecycle events and cancel or suspend appropriate work when the app is inactive.
+
+---
+
+24. IMPLEMENTATION STRATEGY — FIX THE ACTUAL CODE, NOT JUST THE APPEARANCE
+
+Before changing code, trace the complete execution path of each major action.
+
+For walking:
+
+"Behaviour Decision → Movement Intent → Acceleration → Velocity → Displacement → Physics Position → Foot Placement → Body Pose → Render"
+
+For climbing:
+
+"Surface Detection → Grip Selection → Hand Trajectory → Contact → Grip Constraint → Force Application → Weight Transfer → Body Displacement → Foot Repositioning → Next Grip"
+
+For jumping:
+
+"Jump Preparation → Ground Contact → Impulse → Velocity → Displacement → Airborne State → Gravity → Contact Detection → Landing Response"
+
+For grabbing:
+
+"Target Detection → Reachability → Hand Movement → Contact → Grip → Force/Interaction → Release → Recovery"
+
+Identify exactly where these chains are incomplete, disconnected, overridden, incorrectly calculated or only visually simulated.
+
+Prioritize repairing those exact connections.
+
+Do not simply create new classes with similar names to the existing classes.
+
+Do not duplicate PhysicsWorld, CharacterController, CharacterSceneGraph, ClimbingController, AnimationDirector, SurfaceRegistry, EmotionController or LivingWorldEngine.
+
+Reuse and improve existing classes where appropriate.
+
+If a class requires restructuring, consolidate its functionality instead of creating competing implementations.
+
+---
+
+25. IMPLEMENTATION ORDER
+
+Work in the following order:
+
+Phase 1 — Audit and trace
+
+Inspect the complete existing implementation.
+
+Map the current movement, physics, animation, climbing, interaction, rendering and behaviour dependencies.
+
+Identify the actual root causes of unnatural movement.
+
+Phase 2 — Unified physical state
+
+Establish one authoritative physical state.
+
+Fix displacement, velocity, position, rotation, timestep, coordinate conversion and system ownership.
+
+Phase 3 — Body mechanics
+
+Fix skeletal hierarchy, joint continuity, body articulation, IK and rendering synchronization.
+
+Phase 4 — Locomotion
+
+Fix walking, running, turning, stopping, foot placement, contact and weight transfer.
+
+Phase 5 — Reach and grip
+
+Implement reliable reaching, contact, hand orientation, finger articulation and stable grip constraints.
+
+Phase 6 — Climbing
+
+Rebuild the climbing execution around actual grip, support, pulling forces, displacement, alternating hand/foot movement and gravity.
+
+Phase 7 — Whole-body actions
+
+Fix jumping, falling, landing, hanging, swinging, sitting, lying down, getting up, pulling and lifting.
+
+Phase 8 — Balance and recovery
+
+Implement continuous stability evaluation and physically coordinated recovery.
+
+Phase 9 — Expressive animation
+
+Integrate anticipation, follow-through, overlapping motion, emotional body language, gaze, facial animation and secondary movement.
+
+Phase 10 — Behaviour intelligence
+
+Ensure the character selects actions based on actual environmental geometry, reachability, support and physical feasibility.
+
+Phase 11 — Performance
+
+Optimize and verify smooth operation on Android.
+
+Phase 12 — Validation
+
+Test actual movement and verify the complete pipeline.
+
+---
+
+26. TESTING REQUIREMENTS
+
+Create or update tests for the actual implementation.
+
+Displacement tests
+
+- Velocity produces correct displacement.
+- Acceleration updates velocity correctly.
+- Gravity changes vertical velocity and position.
+- Movement does not get applied twice.
+- Animation cannot overwrite physical position.
+- State transitions preserve appropriate momentum.
+
+Locomotion tests
+
+- Walking advances the character.
+- Feet remain stable during stance.
+- Stride matches actual displacement.
+- Running increases movement appropriately.
+- Turning produces coordinated rotation.
+- Stopping does not abruptly interrupt the body.
+
+Reach and grip tests
+
+- Reachable targets can be approached.
+- Unreachable targets are rejected.
+- Contact occurs before grip.
+- Grip remains stable.
+- Pulling produces body reaction.
+- Releasing removes the constraint safely.
+
+Climbing tests
+
+- Hands alternate appropriately.
+- Feet reposition.
+- Weight transfer occurs.
+- Pulling generates actual displacement.
+- The body gains elevation.
+- The character does not teleport over edges.
+- Failed grips are handled.
+- Gravity applies when support is lost.
+
+Whole-body tests
+
+- Jumping produces real displacement.
+- Falling is driven by gravity.
+- Landing absorbs impact.
+- Balance recovery uses actual movement.
+- Sitting and standing are continuous.
+- Body joints remain connected.
+
+Animation tests
+
+- Anticipation is present where appropriate.
+- Follow-through is smooth.
+- Secondary motion is coordinated.
+- Emotions affect body movement.
+- Transitions do not snap.
+- Idle behaviour is varied but not repetitive.
+
+Environment tests
+
+- Current geometry is used.
+- Reachability is respected.
+- Scrolling updates surface coordinates.
+- Screen resizing updates spatial mapping.
+- The character does not interact with nonexistent surfaces.
+
+Performance tests
+
+- No persistent physics instability.
+- No unbounded oscillation.
+- No unnecessary allocation spikes.
+- No excessive background work.
+- No major frame drops caused by the character simulation.
+- Graceful reduction of nonessential simulation cost under load.
+
+---
+
+27. FINAL REQUIREMENT
+
+Do not consider this task complete merely because the code compiles or the character has more animations.
+
+The objective is a meaningful improvement in the actual visible and physical behaviour of the existing character.
+
+The character should:
+
+- Move through actual displacement.
+- Have a connected and articulated body.
+- Walk using coordinated foot placement.
+- Turn using its body.
+- Reach using its arms.
+- Grab using actual contact.
+- Hold using stable constraints.
+- Pull using force.
+- Climb using alternating hands and feet.
+- Lift its own body against gravity.
+- Hang using supported grips.
+- Swing through controlled momentum.
+- Jump through actual impulses.
+- Fall because of gravity.
+- Land by absorbing impact.
+- Recover balance through physical correction.
+- Sit and lie down through coordinated body movement.
+- React emotionally through its entire body.
+- Observe and interact with the existing environment.
+- Maintain natural secondary motion.
+- Remain stable and responsive on Android.
+
+The final result should feel like a small, expressive, dimensional animated creature with weight, personality, physical awareness and believable movement.
+
+Prioritize actual mechanics, body connectivity, physical interaction, displacement and animation quality over adding more superficial animations.
+
+Preserve the existing character design, app UI, navigation, backend, server settings, permissions and project architecture wherever possible. Only modify what is necessary to achieve the improvements described above.

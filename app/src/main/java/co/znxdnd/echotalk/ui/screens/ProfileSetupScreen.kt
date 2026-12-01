@@ -1,6 +1,7 @@
 package co.znxdnd.echotalk.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,7 @@ import coil.compose.AsyncImage
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.components.AdaptiveContainer
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 import kotlinx.coroutines.launch
 
 @Composable
@@ -53,9 +55,14 @@ fun ProfileSetupScreen(
     var bio by remember { mutableStateOf(currentUser.bio) }
     var avatarUrl by remember { mutableStateOf(currentUser.avatarUrl.ifEmpty { "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=200" }) }
     var selectedGender by remember { mutableStateOf(currentUser.gender) }
-    var selectedCountry by remember { mutableStateOf(currentUser.country) }
+    var selectedCountry by remember { mutableStateOf(currentUser.country.ifBlank { "Global" }) }
+    var selectedCountryCode by remember { mutableStateOf(currentUser.countryCode.ifBlank { "GL" }) }
     var isSaving by remember { mutableStateOf(false) }
     var isUploadingAvatar by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = onBack != null) {
+        onBack?.invoke()
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -91,7 +98,7 @@ fun ProfileSetupScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .echoScreenBackground()
                 .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
             // Top App Bar
@@ -252,6 +259,46 @@ fun ProfileSetupScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val countryOptions = listOf(
+                    "Global" to "GL",
+                    "United States" to "US",
+                    "United Kingdom" to "UK",
+                    "Canada" to "CA",
+                    "Germany" to "DE",
+                    "France" to "FR",
+                    "Japan" to "JP",
+                    "Brazil" to "BR",
+                    "India" to "IN",
+                    "Australia" to "AU",
+                    "Sri Lanka" to "LK"
+                )
+                Text(
+                    text = "Country / Region",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(countryOptions) { (countryName, code) ->
+                        FilterChip(
+                            selected = selectedCountry == countryName,
+                            onClick = {
+                                selectedCountry = countryName
+                                selectedCountryCode = code
+                            },
+                            label = {
+                                Text("${co.znxdnd.echotalk.utils.getCountryFlag(code)} $countryName")
+                            }
+                        )
+                    }
+                }
             }
 
             // Save CTA
@@ -267,6 +314,7 @@ fun ProfileSetupScreen(
                             bio = bio,
                             gender = selectedGender,
                             country = selectedCountry,
+                            countryCode = selectedCountryCode,
                             profileCompleted = true,
                             onboardingCompleted = true
                         )

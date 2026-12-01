@@ -32,6 +32,12 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import coil.compose.SubcomposeAsyncImage
 import co.znxdnd.echotalk.R
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import kotlinx.coroutines.delay
 import java.io.File
@@ -96,101 +102,111 @@ fun ViewOnceViewerDialog(
             }
         }
 
+        val isAuroraPulse = ThemeManager.colors.isAuroraPulse
         AnimatedVisibility(
             visible = !isBurning,
             exit = fadeOut(tween(400)) + scaleOut(tween(400), targetScale = 0.85f)
         ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = Color(0xF5000000)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (isAuroraPulse) {
+                    AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+                }
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = if (isAuroraPulse) Color.Transparent else Color(0xF5000000)
                 ) {
-                    // Top Bar
-                    Row(
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        // Top Bar
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0xFFFBBF24)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "1",
+                                        fontSize = 14.sp,
+                                        color = Color.Black,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = "View-Once Media from $senderName",
+                                        fontSize = 13.sp,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                    Text(
+                                        text = "Self-destructs upon closing or countdown expiry",
+                                        fontSize = 10.sp,
+                                        color = if (isAuroraPulse) Color.White.copy(alpha = 0.88f) else Color(0xFFFCD34D)
+                                    )
+                                }
+                            }
+
+                            // Circular Countdown Badge
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(40.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFFFBBF24)),
+                                    .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0x33FBBF24))
+                                    .border(2.dp, Color(0xFFFBBF24), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = "1",
-                                    fontSize = 14.sp,
-                                    color = Color.Black,
+                                    text = "${secondsLeft}s",
+                                    fontSize = 13.sp,
+                                    color = if (isAuroraPulse) AuroraPulseInkPrimary else Color(0xFFFBBF24),
                                     style = MaterialTheme.typography.titleMedium
                                 )
                             }
-                            Column {
-                                Text(
-                                    text = "View-Once Media from $senderName",
-                                    fontSize = 13.sp,
-                                    color = Color.White,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                                Text(
-                                    text = "Self-destructs upon closing or countdown expiry",
-                                    fontSize = 10.sp,
-                                    color = Color(0xFFFCD34D)
-                                )
-                            }
                         }
 
-                        // Circular Countdown Badge
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp)),
+                            color = Color(0xFFFBBF24),
+                            trackColor = Color.White.copy(alpha = 0.25f)
+                        )
+
+                        // Responsive Media Display Container
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color(0x33FBBF24))
-                                .border(2.dp, Color(0xFFFBBF24), CircleShape),
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .clip(RoundedCornerShape(24.dp))
+                                .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE) else Color(0xFF0F172A))
+                                .then(
+                                    if (isAuroraPulse) Modifier.border(auroraGlassBorder(1.25f, AuroraGlassTint.BLUE), RoundedCornerShape(24.dp))
+                                    else Modifier.border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp))
+                                ),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                text = "${secondsLeft}s",
-                                fontSize = 13.sp,
-                                color = Color(0xFFFBBF24),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                    }
-
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp)),
-                        color = Color(0xFFFBBF24),
-                        trackColor = Color.White.copy(alpha = 0.14f)
-                    )
-
-                    // Responsive Media Display Container
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(Color(0xFF0F172A))
-                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(24.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
                         val hasRealMedia = !mediaUrl.isNullOrBlank() &&
                             (mediaUrl.startsWith("/") || mediaUrl.startsWith("http") || mediaUrl.startsWith("content://") || mediaUrl.startsWith("file://"))
                         if (hasRealMedia) {
@@ -232,13 +248,13 @@ fun ViewOnceViewerDialog(
                                 .align(Alignment.TopEnd)
                                 .padding(12.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.7f))
+                                .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color.Black.copy(alpha = 0.7f))
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "SCREEN CAPTURE PROHIBITED",
                                 fontSize = 9.sp,
-                                color = Color.White.copy(alpha = 0.6f)
+                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White.copy(alpha = 0.6f)
                             )
                         }
                     }
@@ -262,7 +278,7 @@ fun ViewOnceViewerDialog(
                             Text(
                                 text = "This media will disappear permanently once dismissed.",
                                 fontSize = 11.sp,
-                                color = Color.White.copy(alpha = 0.7f)
+                                color = Color.White.copy(alpha = 0.9f)
                             )
                         }
 
@@ -293,6 +309,7 @@ fun ViewOnceViewerDialog(
                         }
                     }
                 }
+            }
             }
         }
     }

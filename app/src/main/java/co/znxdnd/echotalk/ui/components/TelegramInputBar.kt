@@ -1,35 +1,53 @@
 package co.znxdnd.echotalk.ui.components
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Brush
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.SportsEsports
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseCyan
+import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseMagenta
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 
 /**
  * TelegramInputBar:
- * Modern Telegram-styled chat input dock featuring paperclip attachments menu,
- * dedicated sticker/GIF drawer toggle (🎭 / 😊), view-once flame indicator (🔥),
- * voice note recording morph, and Telegram paper-airplane send button.
+ * Powered by MinimalAdaptiveChatPill — compact pill by default, smooth spring expansion on focus/typing,
+ * secondary actions tucked cleanly inside the expandable glass tools tray, and automatic theme adaptation.
  */
 @Composable
 fun TelegramInputBar(
@@ -51,347 +69,253 @@ fun TelegramInputBar(
     onCancelReply: () -> Unit = {},
     editingMessageText: String? = null,
     onCancelEdit: () -> Unit = {},
+    surfaceIdPrefix: String = "dm",
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val view = LocalView.current
     val hapticManager = remember(context) { EchoHapticManager.getInstance(context) }
-    var showAttachmentMenu by remember { mutableStateOf(false) }
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+    val inkPrimary = if (isAuroraPulse) AuroraPulseInkPrimary else MaterialTheme.colorScheme.onSurface
+    val inkSecondary = if (isAuroraPulse) AuroraPulseInkSecondary else MaterialTheme.colorScheme.onSurfaceVariant
 
-    Column(
+    val toolsList = listOf(
+        ChatPillAction(
+            id = "dm_photo",
+            icon = Icons.Rounded.PhotoCamera,
+            label = "Photo",
+            tint = if (isAuroraPulse) AuroraPulseElectricBlue else Color(0xFF3B82F6),
+            onClick = {
+                hapticManager.performTelegramDmContextMenu(view)
+                onOpenPhotoEditor()
+            }
+        ),
+        ChatPillAction(
+            id = "dm_doodle",
+            icon = Icons.Rounded.Brush,
+            label = "Doodle",
+            tint = if (isAuroraPulse) AuroraPulseMagenta else Color(0xFFEC4899),
+            onClick = {
+                hapticManager.performTelegramDmContextMenu(view)
+                onOpenDoodle()
+            }
+        ),
+        ChatPillAction(
+            id = "dm_stickers",
+            icon = Icons.Rounded.EmojiEmotions,
+            label = "Stickers",
+            tint = if (isAuroraPulse) AuroraPulseViolet else Color(0xFF8B5CF6),
+            onClick = {
+                hapticManager.performTelegramDmContextMenu(view)
+                onOpenStickerDrawer()
+            }
+        ),
+        ChatPillAction(
+            id = "dm_game",
+            icon = Icons.Rounded.SportsEsports,
+            label = "Game 1v1",
+            tint = Color(0xFFF59E0B),
+            onClick = {
+                hapticManager.performTelegramDmContextMenu(view)
+                onOpenGameChallenge()
+            }
+        ),
+        ChatPillAction(
+            id = "dm_view_once",
+            icon = Icons.Rounded.LocalFireDepartment,
+            label = "View-Once",
+            tint = if (isSendViewOnce) Color(0xFFEF4444) else if (isAuroraPulse) AuroraPulseCyan else Color(0xFF10B981),
+            selected = isSendViewOnce,
+            onClick = {
+                hapticManager.performTelegramDmContextMenu(view)
+                onToggleViewOnce()
+            }
+        ),
+        ChatPillAction(
+            id = "dm_like",
+            icon = Icons.Rounded.ThumbUp,
+            label = "Like",
+            tint = if (isAuroraPulse) AuroraPulseElectricBlue else MaterialTheme.colorScheme.primary,
+            onClick = {
+                hapticManager.performTelegramDmContextMenu(view)
+                onSendLike()
+            }
+        )
+    )
+
+    val dockModifier = Modifier
+        .registerPhysicsSurface(
+            surfaceId = "${surfaceIdPrefix}_input_dock_surface",
+            material = SurfaceMaterial.WALKABLE_BAR,
+            shape = SurfaceShape.RECTANGLE
+        )
+        .registerInteractiveElement(
+            elementId = "${surfaceIdPrefix}_input_dock_surface",
+            isInteractive = true,
+            isGrabbable = true,
+            isPullable = true,
+            isSittable = true,
+            anchors = listOf(
+                InteractionAnchor("${surfaceIdPrefix}_dock_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                InteractionAnchor("${surfaceIdPrefix}_dock_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                InteractionAnchor("${surfaceIdPrefix}_dock_pull", AnchorRole.PULL_HANDLE, 0.85f, 0f)
+            ),
+            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+            isSafeForAutonomousPlay = true
+        )
+
+    val pillPhysicsModifier = Modifier
+        .registerPhysicsSurface(
+            surfaceId = "${surfaceIdPrefix}_box_input_surface",
+            material = SurfaceMaterial.INTERACTIVE_CARD,
+            shape = SurfaceShape.ROUNDED_BAR
+        )
+        .registerInteractiveElement(
+            elementId = "${surfaceIdPrefix}_box_input_surface",
+            isInteractive = true,
+            isGrabbable = true,
+            isPullable = true,
+            isSittable = true,
+            anchors = listOf(
+                InteractionAnchor("${surfaceIdPrefix}_box_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                InteractionAnchor("${surfaceIdPrefix}_box_hang", AnchorRole.HANG_EDGE, 0.12f, 0f),
+                InteractionAnchor("${surfaceIdPrefix}_box_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+            ),
+            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+            isSafeForAutonomousPlay = true
+        )
+
+    MinimalAdaptiveChatPill(
+        text = messageText,
+        onTextChange = onMessageChange,
+        onSend = onSendMessage,
+        placeholder = if (isInputBlocked) "3-message limit reached..." else placeholder,
+        enabled = !isInputBlocked,
+        canSend = messageText.isNotBlank() && !isInputBlocked,
+        leadingActionIcon = Icons.Rounded.Add,
+        leadingActionContentDescription = "Attachments & Chat Tools",
+        expandableTools = toolsList,
+        inlinePillAction = if (isSendViewOnce) {
+            ChatPillAction(
+                id = "dm_view_once_badge",
+                icon = Icons.Rounded.LocalFireDepartment,
+                label = "Disable View-Once",
+                tint = Color(0xFFEF4444),
+                selected = true,
+                onClick = onToggleViewOnce
+            )
+        } else null,
+        trailingIdleActions = listOf(
+            ChatPillAction(
+                id = "dm_voice",
+                icon = if (isRecording) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                label = if (isRecording) "Stop Recording" else "Voice Note",
+                tint = if (isRecording) Color(0xFFEF4444) else null,
+                selected = isRecording,
+                onClick = onToggleVoiceRecording
+            )
+        ),
+        contextBannerContent = if (editingMessageText != null || replyingToText != null) {
+            {
+                if (editingMessageText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        border = if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.BLUE) else null
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(14.dp)
+                                        .background(if (isAuroraPulse) AuroraPulseElectricBlue else Color(0xFF38BDF8), RoundedCornerShape(1.dp))
+                                )
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Editing",
+                                    tint = if (isAuroraPulse) AuroraPulseElectricBlue else Color(0xFF38BDF8),
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = "Edit: $editingMessageText",
+                                    fontSize = 11.sp,
+                                    color = inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = onCancelEdit, modifier = Modifier.size(22.dp)) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Cancel Edit",
+                                    tint = inkSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+                if (replyingToText != null) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        border = if (isAuroraPulse) auroraGlassBorder(0.75f, AuroraGlassTint.VIOLET) else null
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(14.dp)
+                                        .background(if (isAuroraPulse) AuroraPulseViolet else MaterialTheme.colorScheme.primary, RoundedCornerShape(1.dp))
+                                )
+                                Text(
+                                    text = "Reply • $replyingToText",
+                                    fontSize = 11.sp,
+                                    color = inkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = onCancelReply, modifier = Modifier.size(22.dp)) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Cancel Reply",
+                                    tint = inkSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else null,
+        dockSurfaceModifier = dockModifier,
+        pillSurfaceModifier = pillPhysicsModifier,
+        applyNavigationBarPadding = true,
+        applyImePadding = false,
         modifier = modifier
-            .fillMaxWidth()
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        // Slim Single-Line Edit Message Strip
-        if (editingMessageText != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .height(14.dp)
-                            .background(Color(0xFF38BDF8), RoundedCornerShape(1.dp))
-                    )
-                    Icon(
-                        Icons.Default.Edit,
-                        contentDescription = "Editing",
-                        tint = Color(0xFF38BDF8),
-                        modifier = Modifier.size(12.dp)
-                    )
-                    Text(
-                        text = "Edit: $editingMessageText",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onCancelEdit, modifier = Modifier.size(22.dp)) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Cancel Edit",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-
-        // Slim Single-Line Reply Quote Strip
-        if (replyingToText != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .height(14.dp)
-                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(1.dp))
-                    )
-                    Text(
-                        text = "Reply • $replyingToText",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                    )
-                }
-                IconButton(onClick = onCancelReply, modifier = Modifier.size(22.dp)) {
-                    Icon(
-                        Icons.Default.Close,
-                        contentDescription = "Cancel Reply",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
-        }
-
-        // Expandable Attachment Drawer
-        AnimatedVisibility(
-            visible = showAttachmentMenu,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceAround,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Photo Editor
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            showAttachmentMenu = false
-                            onOpenPhotoEditor()
-                        }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF3B82F6)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.PhotoCamera, contentDescription = "Photo Editor", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Photo", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-
-                    // Doodle Canvas
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            showAttachmentMenu = false
-                            onOpenDoodle()
-                        }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFEC4899)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Brush, contentDescription = "Doodle Canvas", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Doodle", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-
-                    // 1v1 Game Challenge
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            showAttachmentMenu = false
-                            onOpenGameChallenge()
-                        }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFF59E0B)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.SportsEsports, contentDescription = "Game Challenge", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Game 1v1", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-
-                    // Sticker & GIF Package Store
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            showAttachmentMenu = false
-                            onOpenStickerDrawer()
-                        }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF8B5CF6)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.EmojiEmotions, contentDescription = "Stickers & GIFs", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text("Stickers", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface)
-                    }
-                }
-            }
-        }
-
-        // Main Telegram Input Bar Row
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            // Telegram Paperclip (📎) Attachment Button
-            IconButton(
-                onClick = {
-                    hapticManager.performTelegramDmContextMenu(view)
-                    showAttachmentMenu = !showAttachmentMenu
-                },
-                modifier = Modifier.size(38.dp)
-            ) {
-                Icon(
-                    Icons.Default.AttachFile,
-                    contentDescription = "Attachments",
-                    tint = if (showAttachmentMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            // Telegram Sticker / GIF Drawer Toggle Button (😊 / 🎭)
-            IconButton(
-                onClick = {
-                    hapticManager.performTelegramDmContextMenu(view)
-                    onOpenStickerDrawer()
-                },
-                modifier = Modifier.size(38.dp)
-            ) {
-                Text(text = "🎭", fontSize = 20.sp)
-            }
-
-            // View-Once Flame (🔥) Toggle Button
-            IconButton(
-                onClick = {
-                    hapticManager.performTelegramDmContextMenu(view)
-                    onToggleViewOnce()
-                },
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (isSendViewOnce) Color(0xFFEF4444).copy(alpha = 0.2f) else Color.Transparent
-                    )
-            ) {
-                Icon(
-                    Icons.Default.LocalFireDepartment,
-                    contentDescription = "View Once Flame",
-                    tint = if (isSendViewOnce) Color(0xFFEF4444) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            // Telegram Input Text Box
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = messageText,
-                        onValueChange = onMessageChange,
-                        placeholder = {
-                            Text(
-                                text = if (isInputBlocked) "3-message limit reached..." else placeholder,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                            )
-                        },
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent
-                        ),
-                        modifier = Modifier.weight(1f),
-                        enabled = !isInputBlocked,
-                        maxLines = 4
-                    )
-                }
-            }
-
-            // Morphing Action: Send Airplane (✈️) or Microphone (🎤) / Like (👍)
-            if (messageText.isNotBlank()) {
-                // Telegram Paper Airplane Send Button
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .clickable { onSendMessage() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send Message",
-                        tint = Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    // Voice Note Recording
-                    IconButton(
-                        onClick = onToggleVoiceRecording,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(if (isRecording) Color(0xFFEF4444) else Color.Transparent)
-                    ) {
-                        Icon(
-                            if (isRecording) Icons.Default.Stop else Icons.Default.Mic,
-                            contentDescription = "Voice Note",
-                            tint = if (isRecording) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    // Quick Send Like (👍)
-                    IconButton(
-                        onClick = onSendLike,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Text(text = "👍", fontSize = 18.sp)
-                    }
-                }
-            }
-        }
-    }
+    )
 }
+

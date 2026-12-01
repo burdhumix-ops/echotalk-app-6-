@@ -584,9 +584,9 @@ class ExampleRobolectricTest {
     val context = ApplicationProvider.getApplicationContext<Context>()
     FcmNotificationManager.initialize(context)
 
+    // Never fabricate placeholder fcm_token_* strings when Firebase Messaging is unavailable in JVM
     val token = FcmNotificationManager.fcmToken.value
-    assertNotNull(token)
-    assertTrue(token!!.isNotEmpty())
+    assertTrue(token == null || !token.startsWith("fcm_token_"))
 
     // Simulated notification execution does not crash
     FcmNotificationManager.simulateIncomingPush(
@@ -870,8 +870,10 @@ class ExampleRobolectricTest {
     val db = AppRoomDatabase.createInMemory(context)
     val dao = db.chatMessageDao()
 
+    val ownerUid = "u-room-test"
     val incomingMsg = LocalChatMessageEntity(
       id = "msg-in-1",
+      ownerAccountId = ownerUid,
       conversationId = "u-lucas",
       sender = "Lucas Silva",
       text = "Hey! Let's play Chess tonight.",
@@ -886,6 +888,7 @@ class ExampleRobolectricTest {
 
     val outgoingMsg = LocalChatMessageEntity(
       id = "msg-out-1",
+      ownerAccountId = ownerUid,
       conversationId = "u-lucas",
       sender = "Zavier",
       text = "Sure! I'm ready.",
@@ -899,7 +902,7 @@ class ExampleRobolectricTest {
     dao.insertMessage(incomingMsg)
     dao.insertMessage(outgoingMsg)
 
-    val messages = dao.getMessagesForConversation("u-lucas")
+    val messages = dao.getMessagesForConversation(ownerUid, "u-lucas")
     assertEquals(2, messages.size)
     assertEquals("msg-in-1", messages[0].id)
     assertEquals("Lucas Silva", messages[0].sender)
@@ -909,14 +912,14 @@ class ExampleRobolectricTest {
     assertEquals(0.8f, domainMsg.audioWaveform[2], 0.01f)
 
     // Verify view-once mark viewed
-    dao.markViewOnceBurned("msg-out-1")
-    val updatedOut = dao.getMessageById("msg-out-1")
+    dao.markViewOnceBurnedForOwner("msg-out-1", ownerUid)
+    val updatedOut = dao.getMessageByIdForOwner("msg-out-1", ownerUid)
     assertNotNull(updatedOut)
     assertTrue(updatedOut!!.viewed)
 
     // Verify status update
-    dao.updateMessageStatus("msg-out-1", "delivered")
-    val deliveredOut = dao.getMessageById("msg-out-1")
+    dao.updateMessageStatusForOwner("msg-out-1", ownerUid, "delivered")
+    val deliveredOut = dao.getMessageByIdForOwner("msg-out-1", ownerUid)
     assertEquals("delivered", deliveredOut!!.status)
 
     db.close()
@@ -928,6 +931,8 @@ class ExampleRobolectricTest {
     val db = AppRoomDatabase.createInMemory(context)
     val repository = EchoTalkRepository.getInstance()
     repository.setRoomDatabaseSuspend(db)
+    val ownerUid = "u-zavier-cache-test"
+    repository.activateAuthenticatedSessionSuspend(canonicalUid = ownerUid)
 
     val incomingMsg = ChatMessage(
       id = "dm-room-in-101",
@@ -941,7 +946,7 @@ class ExampleRobolectricTest {
     repository.cacheIncomingMessageSuspend("u-chloe", incomingMsg)
 
     // Assert message is cached in Room database
-    val cachedMessages = db.chatMessageDao().getMessagesForConversation("u-chloe")
+    val cachedMessages = db.chatMessageDao().getMessagesForConversation(ownerUid, "u-chloe")
     val found = cachedMessages.find { it.id == "dm-room-in-101" }
     assertNotNull(found)
     assertEquals("Testing offline-first caching via Room database schema", found!!.text)
@@ -953,7 +958,7 @@ class ExampleRobolectricTest {
     )
     kotlinx.coroutines.delay(200)
 
-    val updatedThread = db.chatMessageDao().getMessagesForConversation("u-chloe")
+    val updatedThread = db.chatMessageDao().getMessagesForConversation(ownerUid, "u-chloe")
     val outgoingFound = updatedThread.find { it.text == "Confirmed Room cache storage!" }
     assertNotNull(outgoingFound)
     assertEquals("u-chloe", outgoingFound!!.conversationId)
@@ -1405,7 +1410,8 @@ class ExampleRobolectricTest {
   fun `verify aurora bloom theme definition and palette tokens`() {
     val allThemes = co.znxdnd.echotalk.data.repository.AppTheme.entries
     assertTrue(allThemes.contains(co.znxdnd.echotalk.data.repository.AppTheme.AURORA_BLOOM))
-    assertEquals(9, allThemes.size)
+    assertTrue(allThemes.contains(co.znxdnd.echotalk.data.repository.AppTheme.AURORA_PULSE))
+    assertEquals(10, allThemes.size)
 
     // Verify Aurora Bloom is configured as a bright light theme
     assertFalse(ThemeManager.isDark(co.znxdnd.echotalk.data.repository.AppTheme.AURORA_BLOOM))

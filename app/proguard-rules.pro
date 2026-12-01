@@ -1,21 +1,54 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# EchoTalks ProGuard / R8 Keep Rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes SourceFile,LineNumberTable,*Annotation*,Signature,InnerClasses,EnclosingMethod
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Kotlin & Coroutines
+-keep class kotlin.Metadata { *; }
+-dontwarn kotlinx.coroutines.**
+-keepclassmembers class kotlinx.coroutines.** {
+    volatile <fields>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Kotlinx Serialization & Supabase DTOs
+-keepattributes *Annotation*,InnerClasses
+-dontnote kotlinx.serialization.SerializationKt
+-keep,includedescriptorclasses class co.znxdnd.echotalk.data.**$$serializer { *; }
+-keepclassmembers class co.znxdnd.echotalk.data.** {
+    *** Companion;
+}
+-keepclasseswithmembers class co.znxdnd.echotalk.data.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+-keep,includedescriptorclasses class co.znxdnd.echotalk.calling.**$$serializer { *; }
+-keepclassmembers class co.znxdnd.echotalk.calling.** {
+    *** Companion;
+}
+
+# Supabase & Ktor CIO
+-dontwarn io.github.jan.supabase.**
+-dontwarn io.ktor.**
+-keep class io.ktor.** { *; }
+
+# LiveKit & WebRTC
+-keep class io.livekit.android.** { *; }
+-keep class livekit.org.webrtc.** { *; }
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
+-dontwarn io.livekit.android.**
+
+# Room & Moshi
+-keep class * extends androidx.room.RoomDatabase
+-keep @androidx.room.Entity class *
+-keepclassmembers class * {
+    @com.squareup.moshi.Json <fields>;
+}
+
+# Firebase
+-keepattributes Signature
+-keepclassmembers class * {
+    @com.google.firebase.firestore.PropertyName <fields>;
+    @com.google.firebase.firestore.PropertyName <methods>;
+}
+
+# BuildConfig dynamic lookup
+-keepclassmembers class co.znxdnd.echotalk.BuildConfig { *; }

@@ -15,6 +15,15 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    // Verified backend custom claims only (never client-controlled profile fields or local PINs)
+    function isBackendAdmin() {
+      return isSignedIn() && (
+        request.auth.token.admin == true ||
+        request.auth.token.role == 'admin' ||
+        request.auth.token.role == 'owner'
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -44,6 +53,7 @@ service cloud.firestore {
     function isValidFriendship(data) {
       return data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
              data.receiverId is string && data.receiverId.size() > 0 && data.receiverId.size() <= 128 &&
+             data.senderId != data.receiverId &&
              data.status is string && data.status in ['PENDING', 'ACCEPTED'] &&
              (!('updatedAt' in data) || data.updatedAt is timestamp || data.updatedAt is string || data.updatedAt is int);
     }
@@ -85,9 +95,13 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
     }
 
-    // 2. friendships: Manages mutual social graph records and lead request banners
+    // 2. friendships: Strictly scoped to sender/receiver participants
     match /friendships/{friendshipId} {
-      allow get, list: if isSignedIn() && isValidId(friendshipId);
+      allow get: if isSignedIn() &&
+                    isValidId(friendshipId) &&
+                    (resource == null || existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid);
+      allow list: if isSignedIn() &&
+                     (resource.data.senderId == request.auth.uid || resource.data.receiverId == request.auth.uid);
       allow create: if isSignedIn() &&
                        isValidId(friendshipId) &&
                        incoming().senderId == request.auth.uid &&
@@ -95,36 +109,55 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isValidId(friendshipId) &&
                        (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid) &&
+                       incoming().senderId == existing().senderId &&
+                       incoming().receiverId == existing().receiverId &&
                        isValidFriendship(incoming());
       allow delete: if isSignedIn() &&
                        isValidId(friendshipId) &&
                        (existing().senderId == request.auth.uid || existing().receiverId == request.auth.uid);
     }
 
-    // 3. active_game_sessions: Manages live WebRTC room codes, turn states, and matchmaking queues
+    // 3. active_game_sessions: Strictly scoped to match participants (or unclaimed open matchmaking slots)
     match /active_game_sessions/{sessionId} {
-      allow get, list: if isSignedIn() && isValidId(sessionId);
+      allow get: if isSignedIn() &&
+                    isValidId(sessionId) &&
+                    (resource == null ||
+                     existing().challenger == request.auth.uid ||
+                     existing().opponent == request.auth.uid ||
+                     existing().opponent == '');
+      allow list: if isSignedIn() &&
+                     (resource.data.challenger == request.auth.uid ||
+                      resource.data.opponent == request.auth.uid ||
+                      resource.data.opponent == '');
       allow create: if isSignedIn() &&
                        isValidId(sessionId) &&
                        (incoming().challenger == request.auth.uid || incoming().opponent == request.auth.uid) &&
                        isValidActiveGameSession(incoming());
       allow update: if isSignedIn() &&
                        isValidId(sessionId) &&
-                       (existing().challenger == request.auth.uid || existing().opponent == request.auth.uid || existing().opponent == '') &&
+                       incoming().sessionId == existing().sessionId &&
+                       incoming().challenger == existing().challenger &&
+                       incoming().gameType == existing().gameType &&
+                       (
+                         existing().challenger == request.auth.uid ||
+                         existing().opponent == request.auth.uid ||
+                         (existing().opponent == '' && incoming().opponent == request.auth.uid)
+                       ) &&
                        isValidActiveGameSession(incoming());
       allow delete: if isSignedIn() &&
                        isValidId(sessionId) &&
                        existing().challenger == request.auth.uid;
     }
 
-    // 4. admin_quarantine_vault: Receives silent uploads of flagged media for review in secret Owner Panel
+    // 4. admin_quarantine_vault: Write-only submission by authenticated reporters; read/list/update/delete strictly for backend admins
     match /admin_quarantine_vault/{vaultId} {
-      allow get, list: if isSignedIn() && isValidId(vaultId);
+      allow get, list: if isBackendAdmin();
       allow create: if isSignedIn() &&
                        isValidId(vaultId) &&
                        incoming().senderId == request.auth.uid &&
+                       incoming().resolved == false &&
                        isValidAdminQuarantineVaultEntry(incoming());
-      allow update, delete: if isSignedIn() && isValidId(vaultId);
+      allow update, delete: if isBackendAdmin() && isValidId(vaultId);
     }
   }
 }

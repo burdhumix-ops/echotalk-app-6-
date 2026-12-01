@@ -604,7 +604,7 @@ class SupabaseBackendTest {
     }
 
     @Test
-    fun `pre-sign-in PIN 1209 is isolated from in-app gateway and unlocks local preview cleanly`() = runBlocking {
+    fun `debug demo preview is strictly member-only, gated behind debug build, and cleared on sign out`() = runBlocking {
         RateLimiter.resetForTesting()
         val context = ApplicationProvider.getApplicationContext<Context>()
         val repo = EchoTalkRepository.getInstance()
@@ -612,22 +612,20 @@ class SupabaseBackendTest {
         val authManager = FirebaseAuthManager.getInstance(context)
         repo.clearPreSignInPreviewSession()
 
-        // In-app server gateway must reject 1209 even if user were member
-        val inAppAttempt = repo.verifyAndUnlockRoleGateway("1209")
-        assertTrue(inAppAttempt.isFailure)
-        assertFalse(repo.isRoleGatewayUnlocked.value)
+        // Release builds must reject debug demo preview entry
+        val releaseAttempt = repo.enterDebugDemoPreview(isDebugBuild = false)
+        assertTrue(releaseAttempt.isFailure)
+        assertFalse(repo.isPreSignInPreviewSession.value)
 
-        // Pre-sign-in gateway accepts 1209 and enters local preview without cloud writes
-        assertTrue(repo.verifyPreSignInPin("1209"))
-        assertFalse(repo.verifyPreSignInPin("8888"))
-
-        val ownerRes = repo.unlockPreSignInPreviewSession("1209", "owner")
-        assertTrue(ownerRes.isSuccess)
+        // Debug preview enters as ordinary member with zero admin/owner privileges
+        val previewRes = repo.enterDebugDemoPreview(isDebugBuild = true)
+        assertTrue(previewRes.isSuccess)
         assertTrue(repo.isPreSignInPreviewSession.value)
-        assertEquals("owner", repo.currentUser.value.role)
-        assertTrue(repo.isOwnerUnlocked())
+        assertEquals("member", repo.currentUser.value.role)
+        assertFalse(repo.isOwnerUnlocked())
+        assertFalse(repo.isAdminOrOwnerUnlocked())
 
-        onboardingManager.enterPreSignInPreview(ownerRes.getOrNull()!!.id)
+        onboardingManager.enterPreSignInPreview(previewRes.getOrNull()!!.id)
         assertTrue(onboardingManager.state.value is OnboardingState.Completed)
 
         // Re-evaluating with preview active retains Completed instead of dropping to AuthRequired
@@ -646,7 +644,7 @@ class SupabaseBackendTest {
     }
 
     @Test
-    fun `auth screen 15-tap silent logo trigger opens PIN 1209 modal and role selector with zero hints`() {
+    fun `auth screen 15-tap logo trigger opens debug UI preview modal in debug builds`() {
         RateLimiter.resetForTesting()
         val repo = EchoTalkRepository.getInstance()
         repo.clearPreSignInPreviewSession()
@@ -667,38 +665,20 @@ class SupabaseBackendTest {
             composeRule.onNodeWithTag("auth_logo_gateway_trigger").performClick()
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Security Access").assertDoesNotExist()
-        composeRule.onNodeWithText("1209").assertDoesNotExist()
+        composeRule.onNodeWithText("Debug UI Preview").assertDoesNotExist()
 
-        // 15th tap reveals hidden PIN modal cleanly
+        // 15th tap reveals Debug UI Preview modal
         composeRule.onNodeWithTag("auth_logo_gateway_trigger").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Security Access").assertIsDisplayed()
-        composeRule.onNodeWithText("1209").assertDoesNotExist()
+        composeRule.onNodeWithText("Debug UI Preview").assertIsDisplayed()
 
-        // Wrong PIN does not advance to role selector
-        listOf("9", "9", "9", "9").forEach { d ->
-            composeRule.onNodeWithTag("presignin_pin_digit_$d").performClick()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Select Session Role").assertDoesNotExist()
-        repeat(4) { composeRule.onNodeWithTag("presignin_pin_del").performClick() }
-
-        // Entering 1209 transitions to in-modal role picker
-        listOf("1", "2", "0", "9").forEach { d ->
-            composeRule.onNodeWithTag("presignin_pin_digit_$d").performClick()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Select Session Role").assertIsDisplayed()
-
-        // Choose Admin role and enter app directly
-        composeRule.onNodeWithTag("presignin_role_admin").performClick()
+        // Enter debug preview as read-only member
         composeRule.onNodeWithTag("presignin_enter_app_button").performClick()
         composeRule.waitForIdle()
 
-        assertEquals("u-owner-preview", grantedUserId)
+        assertEquals("u-debug-preview", grantedUserId)
         assertTrue(repo.isPreSignInPreviewSession.value)
-        assertEquals("admin", repo.currentUser.value.role)
+        assertEquals("member", repo.currentUser.value.role)
 
         repo.clearPreSignInPreviewSession()
         RateLimiter.resetForTesting()
@@ -1141,5 +1121,61 @@ class SupabaseBackendTest {
         composeRule.onNodeWithTag("chess_reset_button").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("White to move").assertIsDisplayed()
+    }
+
+    @Test
+    fun `migration 0004, arcade session slate dto, dm permission normalization, and chess mute sync cleanly`() {
+        val candidates = listOf(
+            File("supabase/migrations/0004_sync_updates_and_arcade.sql"),
+            File("../supabase/migrations/0004_sync_updates_and_arcade.sql")
+        )
+        val migration4 = candidates.firstOrNull { it.exists() }
+        assertTrue("Expected 0004_sync_updates_and_arcade.sql to exist", migration4 != null)
+        val sql = migration4!!.readText().lowercase()
+        assertTrue(sql.contains("alter table public.arcade_sessions"))
+        assertTrue(sql.contains("current_fen"))
+        assertTrue(sql.contains("move_history"))
+        assertTrue(sql.contains("white_time_ms"))
+        assertTrue(sql.contains("black_time_ms"))
+
+        // DB <-> UI DM permission normalization preserves UI strings while meeting DB check constraint
+        assertEquals("everyone", SupabaseMappers.dmPermissionsToDb("Everyone"))
+        assertEquals("friends", SupabaseMappers.dmPermissionsToDb("Approved Connections"))
+        assertEquals("friends", SupabaseMappers.dmPermissionsToDb("friends_only"))
+        assertEquals("nobody", SupabaseMappers.dmPermissionsToDb("nobody"))
+        assertEquals("Everyone", SupabaseMappers.dmPermissionsToUi("everyone"))
+        assertEquals("Approved Connections", SupabaseMappers.dmPermissionsToUi("friends"))
+
+        // ArcadeSessionDto serializes tournament slate fields cleanly
+        val json = SupabaseClientProvider.json
+        val sessionDto = ArcadeSessionDto(
+            id = "chess_match_kenji",
+            challengerName = "Zavier",
+            opponentName = "Kenji",
+            currentFen = ChessBoardManager.STARTING_FEN,
+            moveHistory = listOf("e4", "c5"),
+            whiteTimeMs = 292_000L,
+            blackTimeMs = 285_000L,
+            lastMoveFromRow = 6,
+            lastMoveFromCol = 4,
+            lastMoveToRow = 4,
+            lastMoveToCol = 4
+        )
+        val encoded = json.encodeToString(ArcadeSessionDto.serializer(), sessionDto)
+        assertTrue(encoded.contains("\"current_fen\""))
+        assertTrue(encoded.contains("\"move_history\":[\"e4\",\"c5\"]"))
+        assertTrue(encoded.contains("\"white_time_ms\":292000"))
+        val decoded = json.decodeFromString(ArcadeSessionDto.serializer(), encoded).toDomain()
+        assertEquals(292_000L, decoded.whiteTimeMs)
+        assertEquals(listOf("e4", "c5"), decoded.moveHistory)
+        assertEquals(ChessBoardManager.STARTING_FEN, decoded.currentFen)
+
+        // ChessSoundManager mute state toggles cleanly for global sound sync
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val soundMgr = co.znxdnd.echotalk.audio.ChessSoundManager.getInstance(context)
+        soundMgr.setMuted(true)
+        assertTrue(soundMgr.isMuted())
+        soundMgr.setMuted(false)
+        assertFalse(soundMgr.isMuted())
     }
 }

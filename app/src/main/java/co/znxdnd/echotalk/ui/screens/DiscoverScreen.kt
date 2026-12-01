@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,13 +35,27 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import coil.compose.AsyncImage
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractionPriorityManager
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
+import co.znxdnd.echotalk.data.experience.ExperienceCoordinator
+import co.znxdnd.echotalk.data.experience.InterestGraphRepository
+import co.znxdnd.echotalk.data.experience.PeopleDiscoveryEngine
+import co.znxdnd.echotalk.data.experience.RecommendationCandidate
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
-import co.znxdnd.echotalk.data.personalization.SmartPersonalizationEngine
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.components.BlueTickBadge
 import co.znxdnd.echotalk.ui.components.EchoAnimations
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
+import co.znxdnd.echotalk.ui.components.viewportFadeIn
 import co.znxdnd.echotalk.utils.ConversationSearchEngine
 import co.znxdnd.echotalk.utils.getCountryFlag
 import kotlinx.coroutines.delay
@@ -56,11 +71,17 @@ fun DiscoverScreen(
     modifier: Modifier = Modifier
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val experienceCoordinator = remember(context) { ExperienceCoordinator.getInstance(context) }
     val personalizationManager = remember { PersonalizationManager.getInstance(context) }
     val personalizationConfig by personalizationManager.config.collectAsState()
+    val cooldowns by experienceCoordinator.personalizationRepository.cooldowns.collectAsState()
     val users by repository.users.collectAsState()
     val currentUser by repository.currentUser.collectAsState()
     val settings by repository.settings.collectAsState()
+    val discoverScope = rememberCoroutineScope()
+    var challengeTargetUser by remember { mutableStateOf<User?>(null) }
+    var isSendingChallenge by remember { mutableStateOf(false) }
+    var challengeErrorText by remember { mutableStateOf<String?>(null) }
 
     // Real-time Multi-filters (restored safely from local personalization when enabled)
     var selectedGender by remember {
@@ -79,6 +100,7 @@ fun DiscoverScreen(
         mutableStateOf(if (personalizationConfig.personalizationEnabled) personalizationConfig.lastDiscoverSearchQuery else "")
     }
     var showAgeFilterMenu by remember { mutableStateOf(false) }
+    var showTopicsDrawer by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedGender, selectedCountry, minAge, maxAge) {
         personalizationManager.setLastDiscoverFilters(selectedGender, selectedCountry, minAge, maxAge)
@@ -97,8 +119,8 @@ fun DiscoverScreen(
         listOf("All") + users.map { it.country }.distinct().sorted()
     }
 
-    // Filter + Smart Crew Ranking (online always before offline, preserves filters, never ranks by attractiveness/popularity)
-    val filteredUsers = remember(
+    // Privacy-safe Crew discovery with interest bridges & balanced variety (online always before offline)
+    val rankedDiscovery = remember(
         users,
         selectedGender,
         minAge,
@@ -106,22 +128,44 @@ fun DiscoverScreen(
         selectedCountry,
         searchQuery,
         currentUser,
-        settings.blockedUsers,
-        personalizationConfig
+        settings,
+        personalizationConfig,
+        cooldowns
     ) {
         val matching = users.filter { user ->
-            user.id != currentUser.id &&
-            !settings.blockedUsers.contains(user.id) &&
             (selectedGender == "All" || user.gender.equals(selectedGender, ignoreCase = true)) &&
-            (user.age in minAge.toInt()..maxAge.toInt()) &&
-            (selectedCountry == "All" || user.country.equals(selectedCountry, ignoreCase = true))
+                (user.age in minAge.toInt()..maxAge.toInt()) &&
+                (selectedCountry == "All" || user.country.equals(selectedCountry, ignoreCase = true))
         }
-        val rankedCrew = SmartPersonalizationEngine.rankCrewUsers(matching, currentUser, personalizationConfig)
+        val discovered = PeopleDiscoveryEngine.discoverCrew(
+            candidates = matching,
+            currentUser = currentUser,
+            settings = settings,
+            config = personalizationConfig,
+            cooldownUntilMap = cooldowns
+        )
         if (searchQuery.isBlank()) {
-            rankedCrew
+            discovered
         } else {
-            ConversationSearchEngine.searchUsers(rankedCrew, searchQuery, onlineFirst = true)
+            val searchedUsers = ConversationSearchEngine.searchUsers(
+                discovered.map { it.item },
+                searchQuery,
+                onlineFirst = true
+            )
+            val hintLookup = discovered.associateBy({ it.item.id }, { it.subtleHint })
+            searchedUsers.map { user ->
+                RecommendationCandidate(
+                    item = user,
+                    score = if (user.online) 1.0 else 0.0,
+                    diversityKey = user.country.ifBlank { "Global" },
+                    subtleHint = hintLookup[user.id]
+                )
+            }
         }
+    }
+    val filteredUsers = remember(rankedDiscovery) { rankedDiscovery.map { it.item } }
+    val hintByUserId = remember(rankedDiscovery) {
+        rankedDiscovery.mapNotNull { cand -> cand.subtleHint?.let { cand.item.id to it } }.toMap()
     }
 
     val initialGridPos = remember { repository.getScrollPosition("tab:discover") }
@@ -142,7 +186,7 @@ fun DiscoverScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .echoScreenBackground()
     ) {
         // Slim Borderless Discover Header & Search
         Column(
@@ -227,7 +271,23 @@ fun DiscoverScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp),
+                    .height(44.dp)
+                    .registerPhysicsSurface(
+                        surfaceId = "discover_search_bar_surface",
+                        material = SurfaceMaterial.WALKABLE_BAR,
+                        shape = SurfaceShape.ROUNDED_BAR
+                    )
+                    .registerInteractiveElement(
+                        elementId = "discover_search_bar_surface",
+                        isInteractive = true,
+                        isSittable = true,
+                        anchors = listOf(
+                            InteractionAnchor("search_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                            InteractionAnchor("search_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                        ),
+                        responseType = InteractiveResponseType.PEEK_EDGE,
+                        isSafeForAutonomousPlay = true
+                    ),
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -333,7 +393,18 @@ fun DiscoverScreen(
                         Surface(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { showAgeFilterMenu = !showAgeFilterMenu },
+                                .clickable {
+                                    InteractionPriorityManager.instance.notifyUserTouchedElement("discover_age_filter_chip")
+                                    showAgeFilterMenu = !showAgeFilterMenu
+                                }
+                                .registerInteractiveElement(
+                                    elementId = "discover_age_filter_chip",
+                                    isInteractive = true,
+                                    isSittable = false,
+                                    anchors = listOf(InteractionAnchor("age_chip_peek", AnchorRole.PEEK_CORNER, 0.8f, 0f)),
+                                    responseType = InteractiveResponseType.PEEK_EDGE,
+                                    isSafeForAutonomousPlay = true
+                                ),
                             shape = RoundedCornerShape(16.dp),
                             color = if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
                             border = androidx.compose.foundation.BorderStroke(
@@ -356,6 +427,97 @@ fun DiscoverScreen(
                             }
                         }
                     }
+                    // Topics / Interests Trigger Chip
+                    if (personalizationConfig.personalizationEnabled) {
+                        item {
+                            val selectedTopicCount = personalizationConfig.selectedInterests.size
+                            Surface(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable { showTopicsDrawer = !showTopicsDrawer },
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary else Color.Transparent
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(Icons.Default.AutoAwesome, contentDescription = "Topics", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = if (selectedTopicCount > 0) "Topics ($selectedTopicCount)" else "Topics",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Expandable Interests / Topics Selector
+                AnimatedVisibility(visible = showTopicsDrawer && personalizationConfig.personalizationEnabled) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        tonalElevation = 2.dp
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Pick topics you enjoy",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (personalizationConfig.selectedInterests.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = { personalizationManager.setSelectedInterests(emptyList()) },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Clear", fontSize = 10.sp)
+                                    }
+                                }
+                            }
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                items(InterestGraphRepository.CURATED_TOPICS) { topic ->
+                                    val active = personalizationConfig.selectedInterests.any { it.equals(topic, ignoreCase = true) }
+                                    FilterChip(
+                                        selected = active,
+                                        onClick = {
+                                            experienceCoordinator.interestGraphRepository.toggleInterest(topic)
+                                            co.znxdnd.echotalk.companion.controller.LivingCompanionController
+                                                .getInstance(context)
+                                                .onInterestsUpdatedContext()
+                                        },
+                                        label = {
+                                            Text(
+                                                text = topic,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Expandable Age Range Slider Drawer
@@ -363,7 +525,26 @@ fun DiscoverScreen(
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .registerPhysicsSurface(
+                                surfaceId = "discover_age_drawer",
+                                material = SurfaceMaterial.INTERACTIVE_CARD,
+                                shape = SurfaceShape.RECTANGLE
+                            )
+                            .registerInteractiveElement(
+                                elementId = "discover_age_drawer",
+                                isInteractive = true,
+                                isExpandable = true,
+                                isGrabbable = true,
+                                isSittable = true,
+                                anchors = listOf(
+                                    InteractionAnchor("age_drawer_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                    InteractionAnchor("age_drawer_peek", AnchorRole.PEEK_CORNER, 0.88f, 0f)
+                                ),
+                                responseType = InteractiveResponseType.PEEK_EDGE,
+                                expansionProgress = 1f,
+                                isSafeForAutonomousPlay = true
+                            ),
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         tonalElevation = 3.dp
@@ -490,17 +671,88 @@ fun DiscoverScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(filteredUsers, key = { it.id }) { user ->
-                    DiscoverProfileCard(
-                        user = user,
-                        onCardClick = { onViewProfile(user) },
-                        onLikeClick = { repository.toggleLikeUser(user.id) },
-                        onAddFriendClick = { repository.sendFriendRequest(user.id) },
-                        onChallengeClick = { onLaunchGameChallenge("chess", user.name) }
-                    )
+                itemsIndexed(filteredUsers, key = { _, user -> user.id }) { index, user ->
+                    Box(
+                        modifier = Modifier
+                            .animateItem()
+                            .viewportFadeIn(staggerIndex = index % 6, key = user.id)
+                    ) {
+                        DiscoverProfileCard(
+                            user = user,
+                            subtleHint = hintByUserId[user.id],
+                            onCardClick = { onViewProfile(user) },
+                            onLikeClick = { repository.toggleLikeUser(user.id) },
+                            onAddFriendClick = { repository.sendFriendRequest(user.id) },
+                            onChallengeClick = {
+                                challengeErrorText = null
+                                challengeTargetUser = user
+                            }
+                        )
+                    }
                 }
             }
         }
+    }
+
+    val targetUser = challengeTargetUser
+    if (targetUser != null) {
+        co.znxdnd.echotalk.ui.components.ChessChallengeComposerDialog(
+            targetTitle = "Challenge ${targetUser.name}",
+            subtitle = "Casual 1v1 invite • Sent directly via DM & push",
+            isSubmitting = isSendingChallenge,
+            errorText = challengeErrorText,
+            confirmLabel = "Send Challenge",
+            onDismiss = { challengeTargetUser = null },
+            onConfirm = { preset, colorPref ->
+                isSendingChallenge = true
+                challengeErrorText = null
+                discoverScope.launch {
+                    val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                    val onlineReady = co.znxdnd.echotalk.data.remote.SupabaseConfig.isConfigured &&
+                        !repository.isPreSignInPreviewSession.value &&
+                        !repository.isOffline.value &&
+                        onlineRepo.currentUserId() != null
+                    val created = if (onlineReady) {
+                        onlineRepo.createChallenge(
+                            kind = "friend",
+                            toUserId = targetUser.id,
+                            baseSeconds = preset.baseSeconds,
+                            incSeconds = preset.incrementSeconds,
+                            colorPref = colorPref
+                        ).getOrNull()
+                    } else null
+
+                    repository.sendDM(
+                        recipientId = targetUser.id,
+                        text = "Sent a ${preset.label} chess challenge!",
+                        challengeData = co.znxdnd.echotalk.data.model.GameChallengeData(
+                            gameId = "chess",
+                            gameTitle = "Grandmaster Chess",
+                            challenger = currentUser.name,
+                            opponent = targetUser.name,
+                            status = "pending",
+                            challengeId = created?.id.orEmpty(),
+                            challengeCode = created?.code.orEmpty(),
+                            timeControlLabel = preset.label,
+                            preferredColor = colorPref,
+                            expiresAtMs = System.currentTimeMillis() + 5 * 60_000L,
+                            kind = "friend"
+                        )
+                    )
+                    if (created != null) {
+                        onlineRepo.setPendingNavigation(
+                            co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                                challengeId = created.id,
+                                opponentName = targetUser.name
+                            )
+                        )
+                    }
+                    isSendingChallenge = false
+                    challengeTargetUser = null
+                    onLaunchGameChallenge("chess", targetUser.name)
+                }
+            }
+        )
     }
 }
 
@@ -511,6 +763,7 @@ fun DiscoverScreen(
 @Composable
 fun DiscoverProfileCard(
     user: User,
+    subtleHint: String? = null,
     onCardClick: () -> Unit,
     onLikeClick: () -> Unit,
     onAddFriendClick: () -> Unit,
@@ -542,6 +795,26 @@ fun DiscoverProfileCard(
             .fillMaxWidth()
             .aspectRatio(3f / 4f)
             .scale(scaleAnim)
+            .registerPhysicsSurface(
+                surfaceId = "discover_profile_card_${user.id}",
+                material = SurfaceMaterial.INTERACTIVE_CARD,
+                shape = SurfaceShape.RECTANGLE
+            )
+            .registerInteractiveElement(
+                elementId = "discover_profile_card_${user.id}",
+                isInteractive = true,
+                isGrabbable = true,
+                isPullable = true,
+                isSittable = true,
+                anchors = listOf(
+                    InteractionAnchor("profile_${user.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                    InteractionAnchor("profile_${user.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                    InteractionAnchor("profile_${user.id}_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f),
+                    InteractionAnchor("profile_${user.id}_pull", AnchorRole.PULL_HANDLE, 0.85f, 0.1f)
+                ),
+                responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                isSafeForAutonomousPlay = true
+            )
             .clip(RoundedCornerShape(20.dp))
             .background(Color(0x14FFFFFF))
             .pointerInput(Unit) {
@@ -591,18 +864,28 @@ fun DiscoverProfileCard(
             }
         }
 
+        val isAuroraPulse = ThemeManager.colors.isAuroraPulse
         // Scrim Gradient for maximum name legibility
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Transparent,
-                            Color(0x10000000),
-                            Color(0x80000000),
-                            Color(0xD9000000)
-                        ),
+                        colors = if (isAuroraPulse) {
+                            listOf(
+                                Color.Transparent,
+                                Color(0x181689FF),
+                                Color(0x7A251B6B),
+                                Color(0xC91A1252)
+                            )
+                        } else {
+                            listOf(
+                                Color.Transparent,
+                                Color(0x10000000),
+                                Color(0x80000000),
+                                Color(0xD9000000)
+                            )
+                        },
                         startY = 140f
                     )
                 )
@@ -614,7 +897,7 @@ fun DiscoverProfileCard(
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0x66000000))
+                .background(if (isAuroraPulse) Color(0x99EEF9FF) else Color(0x66000000))
                 .padding(horizontal = 6.dp, vertical = 3.dp)
         ) {
             Row(
@@ -638,7 +921,7 @@ fun DiscoverProfileCard(
                     .align(Alignment.TopStart)
                     .padding(8.dp)
                     .clip(CircleShape)
-                    .background(Color(0x66000000))
+                    .background(if (isAuroraPulse) Color(0xA6394DFF) else Color(0x66000000))
                     .padding(4.dp)
             ) {
                 Icon(
@@ -692,6 +975,23 @@ fun DiscoverProfileCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            if (!subtleHint.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.White.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = subtleHint,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
 
             // Instant Interaction Triggers Bar: Heart Like, Quick Friend (+), 1v1 Challenge (🎮)
             Row(

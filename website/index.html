@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>EchoTalks for Android — Official Download</title>
+  <meta name="description" content="Download the official EchoTalks Android app. Experience frosted-glass real-time chat, live spatial audio rooms, Chess arcade, EchoBot AI, and a living companion." />
+  <meta name="theme-color" content="#0A0F18" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta property="og:title" content="EchoTalks for Android — Official Download" />
+  <meta property="og:description" content="Real-time messaging, live voice rooms, Chess arcade, and an expressive living companion crafted for Android." />
+  <meta property="og:type" content="website" />
+  <meta property="og:image" content="./assets/images/echotalk-logo.jpg" />
+  <meta name="github-repo" content="" />
+  <link rel="icon" type="image/jpeg" href="./assets/images/echotalk-logo.jpg" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="ambient-glow ambient-glow--cyan" aria-hidden="true"></div>
+  <div class="ambient-glow ambient-glow--rose" aria-hidden="true"></div>
+
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <a href="#top" class="brand" aria-label="EchoTalks Home">
+        <img src="./assets/images/echotalk-logo.jpg" alt="EchoTalks Logo" class="brand-logo" width="40" height="40" />
+        <span class="brand-text">
+          <strong>EchoTalks</strong>
+          <small>Android Official</small>
+        </span>
+      </a>
+
+      <nav class="desktop-nav" aria-label="Primary navigation">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#release">Version</a>
+        <a href="#updates">Updates</a>
+        <a href="#privacy">Privacy</a>
+      </nav>
+
+      <div class="header-actions">
+        <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary btn-sm js-download-link">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Download APK</span>
+        </a>
+        <button type="button" class="menu-toggle" id="mobileMenuBtn" aria-label="Toggle navigation menu" aria-expanded="false">
+          <span></span><span></span><span></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-nav" id="mobileNav" hidden>
+      <a href="#features">Features</a>
+      <a href="#screenshots">Screenshots</a>
+      <a href="#release">Version &amp; Checksum</a>
+      <a href="#updates">Update History</a>
+      <a href="#privacy">Privacy Policy</a>
+      <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary js-download-link">Download for Android</a>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="release-pill" id="heroReleasePill">
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span id="heroVersionBadge">v1.0.0 &bull; Direct Android APK</span>
+          </div>
+
+          <h1 class="hero-title">
+            Talk, Vibe &amp; Play in
+            <span class="gradient-text">Frosted Glass Flow.</span>
+          </h1>
+
+          <p class="hero-subtitle" id="heroDescription">
+            EchoTalks brings iOS-inspired glassmorphism messaging, live audio stages, built-in Chess Arcade, multi-turn EchoBot AI, and a curious living companion straight to your Android device.
+          </p>
+
+          <div class="hero-cta-row">
+            <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary btn-lg js-download-link" id="primaryDownloadBtn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Download for Android</span>
+            </a>
+
+            <button type="button" class="btn btn-glass btn-lg" id="openInstallGuideBtn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Install Guide</span>
+            </button>
+          </div>
+
+          <div class="hero-meta-strip">
+            <div class="meta-item">
+              <span class="meta-label">Version</span>
+              <strong id="heroMetaVersion">1.0.0 (Build 1)</strong>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Compatibility</span>
+              <strong id="heroMetaAndroid">Android 7.0+ (API 24)</strong>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Package Size</span>
+              <strong id="heroMetaSize">88.3 MB</strong>
+            </div>
+            <div class="meta-item">
+              <span class="meta-label">Package ID</span>
+              <strong id="heroMetaPackage">co.znxdnd.echotalk</strong>
+            </div>
+          </div>
+
+          <div class="checksum-qr-panel" id="checksumQrPanel">
+            <div class="checksum-col">
+              <div class="checksum-bar">
+                <span class="checksum-tag">SHA-256</span>
+                <code class="checksum-value" id="heroSha256">5e36af0d7148374e922d8a7c7b2473d31e1071c1c5e9bc014f04324762b4d8e7</code>
+                <button type="button" class="copy-btn" id="copyShaBtn" aria-label="Copy SHA-256 checksum">Copy</button>
+              </div>
+
+              <div class="qr-generator-bar" id="qrGeneratorBar">
+                <div class="qr-generator-meta">
+                  <span class="qr-badge">Mobile QR</span>
+                  <code class="qr-url-preview" id="qrTargetUrlPreview">/downloads/EchoTalks-v1.0.0.apk</code>
+                </div>
+                <div class="qr-generator-actions">
+                  <button type="button" class="copy-btn" id="openQrModalBtn">Enlarge QR</button>
+                  <button type="button" class="copy-btn" id="copyApkUrlBtn">Copy Link</button>
+                  <button type="button" class="copy-btn" id="toggleQrUrlBtn" aria-expanded="false" aria-controls="qrCustomUrlEditor">Custom URL</button>
+                </div>
+              </div>
+
+              <form class="qr-url-editor" id="qrCustomUrlEditor" hidden>
+                <label class="sr-only" for="qrCustomUrlInput">Custom APK Download URL</label>
+                <input
+                  type="url"
+                  id="qrCustomUrlInput"
+                  class="qr-url-input"
+                  placeholder="https://your-domain.com/downloads/EchoTalks-v1.0.0.apk"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+                <button type="submit" class="copy-btn copy-btn--accent" id="generateQrBtn">Generate</button>
+                <button type="button" class="copy-btn" id="resetQrUrlBtn">Reset</button>
+              </form>
+
+              <div class="android-install-box" id="androidInstallBox" hidden>
+                <div class="android-install-copy">
+                  <span class="qr-badge android-ready-badge">Android Detected</span>
+                  <p class="android-install-hint" id="androidInstallHint">Tap Install Now to download the EchoTalks APK directly on this device.</p>
+                </div>
+                <div class="android-install-actions">
+                  <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary android-install-btn js-download-link" id="androidInstallNowBtn">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span>Install Now</span>
+                  </a>
+                  <button type="button" class="copy-btn" id="toggleAndroidQrBtn" aria-expanded="false">Show QR</button>
+                </div>
+              </div>
+
+              <div class="android-install-box ios-install-box" id="iosInstallBox" hidden>
+                <div class="android-install-copy">
+                  <span class="qr-badge ios-info-badge">iOS Detected</span>
+                  <p class="android-install-hint" id="iosInstallHint">EchoTalks APK installs on Android 7.0+ devices. Copy or scan the link below on an Android phone.</p>
+                </div>
+                <div class="android-install-actions">
+                  <button type="button" class="btn btn-glass android-install-btn" id="iosCopyApkUrlBtn">
+                    <span>Copy APK Link</span>
+                  </button>
+                  <button type="button" class="copy-btn" id="toggleIosQrBtn" aria-expanded="false">Show QR</button>
+                </div>
+              </div>
+            </div>
+
+            <button type="button" class="qr-card" id="qrPreviewTrigger" aria-label="Enlarge Mobile APK Download QR Code">
+              <div class="qr-frame" id="heroQrCode" aria-hidden="true"></div>
+              <span class="qr-card-title">Scan for Mobile</span>
+              <span class="qr-card-sub" id="qrVersionTag">Direct APK</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="hero-visual" aria-label="EchoTalks Android App Showcase">
+          <div class="phone-stage">
+            <figure class="phone-card phone-card--back">
+              <img src="./assets/images/screen-rooms.jpg" alt="EchoTalks Live Audio Rooms Screen" loading="eager" />
+            </figure>
+            <figure class="phone-card phone-card--front">
+              <img src="./assets/images/screen-chats.jpg" alt="EchoTalks Frosted Glass Chats Screen" loading="eager" />
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Built For Connection</span>
+          <h2>Everything you love in one fluid app</h2>
+          <p>Thoughtfully crafted with Jetpack Compose, smooth 60fps animations, haptic feedback, and refined visual themes.</p>
+        </div>
+
+        <div class="features-grid">
+          <article class="glass-card feature-card">
+            <div class="feature-card-top">
+              <div class="feature-icon feature-icon--cyan" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <button type="button" class="feature-share-btn" data-share-feature="Frosted Glass Messaging" aria-label="Share Frosted Glass Messaging on social media" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+            <h3>Frosted Glass Messaging</h3>
+            <p>Crisp direct messages with voice waveforms, rich sticker packs, quick reactions, 24-hour ephemeral mode, and granular read-receipt toggles.</p>
+          </article>
+
+          <article class="glass-card feature-card">
+            <div class="feature-card-top">
+              <div class="feature-icon feature-icon--rose" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v4M8 23h8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <button type="button" class="feature-share-btn" data-share-feature="Live Audio Rooms" aria-label="Share Live Audio Rooms on social media" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+            <h3>Live Audio Rooms</h3>
+            <p>Drop into interactive voice lounges with speaker rings, ambient soundscapes, stage queue management, and real-time audio visualizers.</p>
+          </article>
+
+          <article class="glass-card feature-card">
+            <div class="feature-card-top">
+              <div class="feature-icon feature-icon--indigo" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4zm-6 18a6 6 0 0 1 12 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <button type="button" class="feature-share-btn" data-share-feature="Living Screen Companion" aria-label="Share Living Screen Companion on social media" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+            <h3>Living Screen Companion</h3>
+            <p>A playful animated companion lives inside your app—walking across cards, grabbing UI edges with 5-finger hands, and expressing 16 moods.</p>
+          </article>
+
+          <article class="glass-card feature-card">
+            <div class="feature-card-top">
+              <div class="feature-icon feature-icon--cyan" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M6 12h4m-2-2v4m7-1h.01M18 11h.01M4 7h16a2 2 0 0 1 2 2v6a4 4 0 0 1-4 4H6a4 4 0 0 1-4-4V9a2 2 0 0 1 2-2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <button type="button" class="feature-share-btn" data-share-feature="Chess &amp; Arcade Hub" aria-label="Share Chess &amp; Arcade Hub on social media" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+            <h3>Chess &amp; Arcade Hub</h3>
+            <p>Challenge friends right inside EchoTalks with a built-in Chess engine, move validation, turn timers, and casual arcade mini-games.</p>
+          </article>
+
+          <article class="glass-card feature-card">
+            <div class="feature-card-top">
+              <div class="feature-icon feature-icon--rose" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="m12 3 1.9 5.8L20 10.7l-5.8 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <button type="button" class="feature-share-btn" data-share-feature="EchoBot Smart Chat" aria-label="Share EchoBot Smart Chat on social media" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+            <h3>EchoBot Smart Chat</h3>
+            <p>Built-in multi-turn conversational assistant ready to brainstorm ideas, summarize discussions, or spark playful dialogue anytime.</p>
+          </article>
+
+          <article class="glass-card feature-card">
+            <div class="feature-card-top">
+              <div class="feature-icon feature-icon--indigo" aria-hidden="true">
+                <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              </div>
+              <button type="button" class="feature-share-btn" data-share-feature="Signature Themes &amp; Control" aria-label="Share Signature Themes &amp; Control on social media" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="18" cy="5" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18" cy="19" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.59 13.51 15.42 17.49M15.41 6.51 8.59 10.49" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Share</span>
+              </button>
+            </div>
+            <h3>Signature Themes &amp; Control</h3>
+            <p>Switch effortlessly between Midnight Slate, Pink Blush, Aurora Bloom, and OLED Black while retaining full control over privacy &amp; backups.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Screenshots -->
+    <section class="section" id="screenshots">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Visual Preview</span>
+          <h2>Designed to feel weightless on Android</h2>
+          <p>Tap any screenshot to inspect EchoTalks' dark glass interface up close.</p>
+        </div>
+
+        <div class="screenshots-grid">
+          <button type="button" class="screenshot-card" data-full="./assets/images/screen-chats.jpg" data-caption="Frosted Glass Chats &amp; Voice Messages">
+            <img src="./assets/images/screen-chats.jpg" alt="EchoTalks Frosted Glass Chat Screen" loading="lazy" />
+            <span>Chats &amp; Voice DMs</span>
+          </button>
+
+          <button type="button" class="screenshot-card" data-full="./assets/images/screen-rooms.jpg" data-caption="Live Spatial Audio Rooms &amp; Visualizers">
+            <img src="./assets/images/screen-rooms.jpg" alt="EchoTalks Live Audio Rooms Screen" loading="lazy" />
+            <span>Live Audio Rooms</span>
+          </button>
+
+          <button type="button" class="screenshot-card" data-full="./assets/images/screen-arcade.jpg" data-caption="Chess &amp; Social Arcade Hub">
+            <img src="./assets/images/screen-arcade.jpg" alt="EchoTalks Arcade Hub and Chess Screen" loading="lazy" />
+            <span>Chess &amp; Arcade</span>
+          </button>
+
+          <button type="button" class="screenshot-card" data-full="./assets/images/screen-companion.jpg" data-caption="Profile &amp; Living Companion Studio">
+            <img src="./assets/images/screen-companion.jpg" alt="EchoTalks Profile and Living Companion" loading="lazy" />
+            <span>Living Companion</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Release & Version Information -->
+    <section class="section" id="release">
+      <div class="container">
+        <div class="release-panel glass-card">
+          <div class="release-panel__main">
+            <span class="eyebrow">Latest Android Package</span>
+            <h2 id="releaseHeading">EchoTalks v1.0.0</h2>
+            <p class="release-lead">Clean, verified direct APK hosted securely via HTTPS. Ready for Android 7.0 through Android 16.</p>
+
+            <ul class="release-highlights" id="releaseHighlights">
+              <li>iOS-inspired frosted glass messaging with 24-hour ephemeral DMs, reactions, stickers, and read-receipt toggles</li>
+              <li>Live Audio Rooms with spatial speaker stages, soundscapes, and real-time frequency visualizers</li>
+              <li>Built-in Arcade Hub featuring live Chess matches and multi-turn EchoBot companion assistance</li>
+              <li>Pixar-styled Living Companion featuring articulated 5-finger gestures, physical UI interactions, and 16 expressions</li>
+            </ul>
+
+            <div class="release-actions">
+              <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary btn-lg js-download-link">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span id="releaseBtnLabel">Download EchoTalks-v1.0.0.apk (88.3 MB)</span>
+              </a>
+            </div>
+          </div>
+
+          <div class="release-specs">
+            <h3>Release Specifications</h3>
+            <dl class="specs-list">
+              <div><dt>Package Name</dt><dd id="specPackage">co.znxdnd.echotalk</dd></div>
+              <div><dt>Version</dt><dd id="specVersion">1.0.0 (Code 1)</dd></div>
+              <div><dt>Release Date</dt><dd id="specDate">2026-11-22</dd></div>
+              <div><dt>Minimum OS</dt><dd id="specMinOs">Android 7.0+ (API 24)</dd></div>
+              <div><dt>Target SDK</dt><dd id="specTargetOs">Android 16 (API 36)</dd></div>
+              <div><dt>Architectures</dt><dd id="specAbi">arm64-v8a, armeabi-v7a</dd></div>
+              <div><dt>APK Size</dt><dd id="specSize">88.3 MB</dd></div>
+              <div><dt>File Name</dt><dd id="specFile">EchoTalks-v1.0.0.apk</dd></div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Update History -->
+    <section class="section" id="updates">
+      <div class="container">
+        <div class="section-head">
+          <span class="eyebrow">Release Notes</span>
+          <h2>Update History</h2>
+          <p>Track new capabilities, visual upgrades, and stability improvements across every EchoTalks release.</p>
+        </div>
+
+        <div class="timeline" id="changelogTimeline">
+          <article class="glass-card timeline-item">
+            <div class="timeline-header">
+              <div class="timeline-title-group">
+                <span class="version-chip">v1.0.0</span>
+                <span class="channel-chip">Release</span>
+              </div>
+              <time datetime="2026-11-22">2026-11-22 &bull; 88.3 MB</time>
+            </div>
+            <ul class="timeline-notes">
+              <li>Initial public Android release of EchoTalks</li>
+              <li>Introduced Midnight Slate, Aurora Bloom, and Pink Blush visual themes</li>
+              <li>Added Living Companion with displacement-synced walking, climbing, 5-finger hands, and UI card interactions</li>
+              <li>Client-first privacy controls with local storage and optional user-owned backup</li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Privacy Policy Summary -->
+    <section class="section" id="privacy">
+      <div class="container">
+        <div class="glass-card privacy-box">
+          <div class="section-head section-head--left">
+            <span class="eyebrow">Privacy First</span>
+            <h2>Privacy Policy</h2>
+            <p>EchoTalks is engineered around client-first data sovereignty and zero invasive tracking.</p>
+          </div>
+
+          <div class="privacy-grid">
+            <div class="privacy-item">
+              <h4>Local &amp; User-Owned Data</h4>
+              <p>Private chat histories stay locally on your device or inside your own optional Google Drive appDataFolder backup. EchoTalks does not sell personal profiles or conversation logs.</p>
+            </div>
+            <div class="privacy-item">
+              <h4>Ephemeral Direct Messages</h4>
+              <p>Direct messages expire automatically on both the backend and local cache after 24 hours, independent of view-once attachments which clear immediately upon opening. You control read receipts and typing indicators directly in Settings &rsaquo; Privacy &amp; Safety.</p>
+            </div>
+            <div class="privacy-item">
+              <h4>Minimal Permissions</h4>
+              <p>Microphone access is only requested when you actively join a Live Audio Room or record a voice note. Photo picking uses Android's zero-permission Photo Picker.</p>
+            </div>
+            <div class="privacy-item">
+              <h4>Standalone Static Download</h4>
+              <p>This download website is completely static and collects zero cookies, zero ad trackers, and zero telemetry when you download the EchoTalks APK.</p>
+            </div>
+          </div>
+
+          <div class="privacy-footer-link">
+            <a href="./privacy.html" class="text-link">Read the full EchoTalks Privacy Policy &rarr;</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img src="./assets/images/echotalk-logo.jpg" alt="EchoTalks" width="28" height="28" />
+        <span><strong>EchoTalks</strong> &mdash; Official Android Distribution</span>
+      </div>
+      <div class="footer-links">
+        <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
+        <a href="#updates">Changelog</a>
+        <a href="./privacy.html">Privacy Policy</a>
+        <a href="/downloads/EchoTalks-v1.0.0.apk" download class="js-download-link">Direct APK</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Lightbox Modal for Screenshots -->
+  <div class="modal-backdrop" id="lightboxModal" hidden role="dialog" aria-modal="true" aria-labelledby="lightboxCaption">
+    <div class="modal-dialog modal-dialog--image">
+      <button type="button" class="modal-close" id="closeLightboxBtn" aria-label="Close screenshot preview">&times;</button>
+      <img id="lightboxImg" src="" alt="EchoTalks Screenshot Preview" />
+      <p id="lightboxCaption"></p>
+    </div>
+  </div>
+
+  <!-- Android APK Install Guide Modal -->
+  <div class="modal-backdrop" id="installModal" hidden role="dialog" aria-modal="true" aria-labelledby="installTitle">
+    <div class="modal-dialog">
+      <button type="button" class="modal-close" id="closeInstallBtn" aria-label="Close install guide">&times;</button>
+      <h3 id="installTitle">How to Install EchoTalks APK</h3>
+      <ol class="install-steps">
+        <li>Tap <strong>Download for Android</strong> to save <code id="guideFileName">EchoTalks-v1.0.0.apk</code> directly to your device.</li>
+        <li>Open the downloaded file from your browser notification or the Android <strong>Files</strong> app.</li>
+        <li>If prompted by Android, enable <strong>Allow from this source</strong> for your browser or file manager once.</li>
+        <li>Tap <strong>Install</strong>, launch EchoTalks, and verify the SHA-256 hash anytime from this page.</li>
+      </ol>
+      <div class="modal-actions">
+        <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary js-download-link">Start APK Download</a>
+        <button type="button" class="btn btn-glass" id="closeInstallDoneBtn">Got It</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Large Mobile QR Download Modal -->
+  <div class="modal-backdrop" id="qrModal" hidden role="dialog" aria-modal="true" aria-labelledby="qrModalTitle">
+    <div class="modal-dialog modal-dialog--qr">
+      <button type="button" class="modal-close" id="closeQrBtn" aria-label="Close QR code modal">&times;</button>
+      <span class="eyebrow">Desktop to Phone Transfer</span>
+      <h3 id="qrModalTitle">Scan to Download EchoTalks APK</h3>
+      <p class="qr-modal-lead">Point your Android camera or QR scanner at this code to open the direct APK download on your phone.</p>
+
+      <div class="qr-modal-box">
+        <div class="qr-modal-frame" id="modalQrCode"></div>
+      </div>
+
+      <code class="qr-modal-url" id="modalQrUrl">/downloads/EchoTalks-v1.0.0.apk</code>
+
+      <div class="modal-actions qr-modal-actions">
+        <a href="/downloads/EchoTalks-v1.0.0.apk" download class="btn btn-primary js-download-link" id="modalDirectDownloadLink">Direct APK Download</a>
+        <button type="button" class="btn btn-glass" id="modalCopyApkUrlBtn">Copy URL</button>
+        <a href="#" download="echotalks-apk-qr.svg" class="btn btn-glass" id="downloadQrSvgBtn">Save QR SVG</a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Social Share Modal -->
+  <div class="modal-backdrop" id="shareModal" hidden role="dialog" aria-modal="true" aria-labelledby="shareModalTitle">
+    <div class="modal-dialog modal-dialog--share">
+      <button type="button" class="modal-close" id="closeShareBtn" aria-label="Close share modal">&times;</button>
+      <span class="eyebrow">Share EchoTalks</span>
+      <h3 id="shareModalTitle">Share Feature</h3>
+      <p class="share-preview-card" id="sharePreviewText"></p>
+      <code class="qr-modal-url share-modal-url" id="shareModalUrl">https://echotalks-download.pages.dev/</code>
+
+      <div class="social-share-grid" aria-label="Social media sharing platforms">
+        <a href="#" target="_blank" rel="noopener noreferrer" class="social-share-btn social-share-btn--x" id="shareLinkX">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4l11.733 16h4.267l-11.733-16zM4 20l6.768-6.768m2.46-2.46L20 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>X / Twitter</span>
+        </a>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="social-share-btn social-share-btn--wa" id="shareLinkWhatsapp">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.64 7.42L3 20.5l1.62-5.1A8.5 8.5 0 1 1 21 11.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>WhatsApp</span>
+        </a>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="social-share-btn social-share-btn--tg" id="shareLinkTelegram">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m22 3-9.5 18-3.2-6.5L3 11.2zM22 3 9.3 14.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Telegram</span>
+        </a>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="social-share-btn social-share-btn--fb" id="shareLinkFacebook">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Facebook</span>
+        </a>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="social-share-btn social-share-btn--rd" id="shareLinkReddit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 6 14 3l4 1M9 12.5h.01M15 12.5h.01M9.5 16a4 4 0 0 0 5 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Reddit</span>
+        </a>
+        <a href="#" target="_blank" rel="noopener noreferrer" class="social-share-btn social-share-btn--li" id="shareLinkLinkedin">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-4 0v7h-4v-7a6 6 0 0 1 6-6zM2 9h4v12H2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="4" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+          <span>LinkedIn</span>
+        </a>
+      </div>
+
+      <div class="modal-actions share-modal-actions">
+        <button type="button" class="btn btn-primary" id="nativeShareBtn" hidden>More Apps&hellip;</button>
+        <button type="button" class="btn btn-glass" id="copyShareLinkBtn">Copy Share Link</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden>SHA-256 copied to clipboard</div>
+
+  <script src="./qrcode.js" defer></script>
+  <script src="./release-fetcher.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>

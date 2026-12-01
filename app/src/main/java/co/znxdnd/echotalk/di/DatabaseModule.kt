@@ -120,7 +120,7 @@ object DatabaseModule {
         onFailure: ((Exception) -> Unit)? = null
     ) {
         if (!canWriteToFirestore(userId)) {
-            onSuccess?.invoke()
+            onFailure?.invoke(SecurityException("Firestore authentication required for profile sync ($userId)"))
             return
         }
         val data = hashMapOf<String, Any>(
@@ -180,7 +180,7 @@ object DatabaseModule {
         onFailure: ((Exception) -> Unit)? = null
     ) {
         if (!canWriteToFirestore(senderId)) {
-            onSuccess?.invoke()
+            onFailure?.invoke(SecurityException("Firestore authentication required for friend request"))
             return
         }
         val friendshipId = getFriendshipDocId(senderId, receiverId)
@@ -208,7 +208,7 @@ object DatabaseModule {
         onFailure: ((Exception) -> Unit)? = null
     ) {
         if (!canWriteToFirestore()) {
-            onSuccess?.invoke()
+            onFailure?.invoke(SecurityException("Firestore authentication required for friendship update"))
             return
         }
         getFriendshipsCollection().document(friendshipId).update(
@@ -239,7 +239,12 @@ object DatabaseModule {
         onFailure: ((Exception) -> Unit)? = null
     ) {
         if (gameState.gameId.isBlank() || !canWriteToFirestore()) {
-            onSuccess?.invoke()
+            val reason = if (gameState.gameId.isBlank()) {
+                IllegalArgumentException("Game session ID must not be blank")
+            } else {
+                SecurityException("Firestore authentication required for game session update")
+            }
+            onFailure?.invoke(reason)
             return
         }
         val payload = hashMapOf<String, Any>(
@@ -327,7 +332,7 @@ object DatabaseModule {
         onFailure: ((Exception) -> Unit)? = null
     ) {
         if (!canWriteToFirestore(senderUid)) {
-            onSuccess?.invoke()
+            onFailure?.invoke(SecurityException("Firestore authentication required for moderation upload"))
             return
         }
         val vaultId = if (entry.id.isNotBlank()) entry.id else "vault-${System.currentTimeMillis()}"

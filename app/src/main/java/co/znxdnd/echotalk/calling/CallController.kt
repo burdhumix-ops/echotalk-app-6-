@@ -17,6 +17,7 @@ import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import io.github.jan.supabase.postgrest.postgrest
 import io.livekit.android.renderer.TextureViewRenderer
+import io.livekit.android.room.track.VideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -113,6 +114,12 @@ class CallController internal constructor(
 
     private val _permissionPromptTrigger = MutableStateFlow<List<String>?>(null)
     val permissionPromptTrigger: StateFlow<List<String>?> = _permissionPromptTrigger.asStateFlow()
+
+    private val _remoteVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val remoteVideoTrack: StateFlow<VideoTrack?> = _remoteVideoTrack.asStateFlow()
+
+    private val _localVideoTrack = MutableStateFlow<VideoTrack?>(null)
+    val localVideoTrack: StateFlow<VideoTrack?> = _localVideoTrack.asStateFlow()
 
     val mediaClient: CallMediaClient?
         get() = activeMediaClient
@@ -231,6 +238,7 @@ class CallController internal constructor(
                     }
                     _permissionPromptTrigger.value = missing
                 } else {
+                    _permissionPromptTrigger.value = null
                     beginOutgoingInvitation(partner, callType)
                 }
             }
@@ -302,6 +310,7 @@ class CallController internal constructor(
                 }
                 _permissionPromptTrigger.value = missing
             } else {
+                _permissionPromptTrigger.value = null
                 proceedAcceptIncoming(invite)
             }
         }
@@ -344,6 +353,7 @@ class CallController internal constructor(
         permanentlyDeniedMap: Map<String, Boolean> = emptyMap()
     ) {
         mainScope.launch {
+            _permissionPromptTrigger.value = null
             val current = _uiState.value
             val hasMic = permissionChecker.hasPermission(Manifest.permission.RECORD_AUDIO) ||
                 (grantResults[Manifest.permission.RECORD_AUDIO] == true)
@@ -425,6 +435,7 @@ class CallController internal constructor(
     }
 
     fun dismissPermissionRationale() {
+        _permissionPromptTrigger.value = null
         _uiState.update {
             it.copy(
                 permissionRationaleVisible = false,
@@ -750,11 +761,13 @@ class CallController internal constructor(
         mediaTracksJob = mainScope.launch {
             launch {
                 client.localVideoTrack.collect { track ->
+                    _localVideoTrack.value = track
                     _uiState.update { it.copy(hasLocalVideo = track != null) }
                 }
             }
             launch {
                 client.remoteVideoTrack.collect { track ->
+                    _remoteVideoTrack.value = track
                     _uiState.update { it.copy(hasRemoteVideo = track != null) }
                 }
             }
@@ -1142,6 +1155,8 @@ class CallController internal constructor(
         mediaRoutesJob = null
         mediaTracksJob?.cancel()
         mediaTracksJob = null
+        _remoteVideoTrack.value = null
+        _localVideoTrack.value = null
         preFetchedTokenPayload = null
         signaling.stopActiveCallObserver()
 

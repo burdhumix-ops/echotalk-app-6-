@@ -76,6 +76,15 @@ import co.znxdnd.echotalk.calling.CallType
 import co.znxdnd.echotalk.calling.CallUiState
 import co.znxdnd.echotalk.calling.NetworkQualityLevel
 import co.znxdnd.echotalk.calling.PermissionNeed
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import io.livekit.android.renderer.TextureViewRenderer
 import io.livekit.android.room.track.VideoTrack
@@ -117,6 +126,7 @@ fun CallModalDialog(
         }
     }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Dialog(
         onDismissRequest = {
             if (uiState.state.isTerminal) onDismissTerminal() else onEndCall()
@@ -127,9 +137,12 @@ fun CallModalDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("call_modal_dialog"),
-            color = Color(0xFF020617)
+            color = if (isAuroraPulse) Color.Transparent else Color(0xFF020617)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                if (isAuroraPulse) {
+                    AuroraPulseLivingBackground(modifier = Modifier.matchParentSize())
+                }
                 // Top Call Header
                 Column(
                     modifier = Modifier
@@ -165,8 +178,9 @@ fun CallModalDialog(
 
                         Surface(
                             shape = RoundedCornerShape(12.dp),
-                            color = Color(0x336366F1),
-                            border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.5f))
+                            color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color(0x336366F1),
+                            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN)
+                            else BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.5f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -182,7 +196,7 @@ fun CallModalDialog(
                                 Text(
                                     text = if (uiState.state == CallState.CONNECTED) uiState.networkQuality.label else "LiveKit WebRTC",
                                     fontSize = 10.sp,
-                                    color = Color(0xFF818CF8),
+                                    color = if (isAuroraPulse) AuroraPulseInkPrimary else Color(0xFF818CF8),
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -269,7 +283,7 @@ fun CallModalDialog(
                                     .fillMaxWidth(0.94f)
                                     .fillMaxHeight()
                                     .clip(RoundedCornerShape(32.dp))
-                                    .background(Color(0xFF0F172A))
+                                    .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.BLUE) else Color(0xFF0F172A))
                                     .border(2.dp, Color(0xFF818CF8).copy(alpha = 0.4f), RoundedCornerShape(32.dp))
                             ) {
                                 LiveKitVideoView(
@@ -363,7 +377,8 @@ fun CallModalDialog(
                                     Text(
                                         text = subCaption,
                                         fontSize = 12.sp,
-                                        color = if (uiState.isMuted) Color(0xFFFB7185) else Color(0xFF38BDF8),
+                                        color = if (uiState.isMuted) (if (isAuroraPulse) Color(0xFFFECDD3) else Color(0xFFFB7185))
+                                        else Color.White.copy(alpha = 0.92f),
                                         textAlign = TextAlign.Center
                                     )
                                 }
@@ -412,6 +427,8 @@ fun CallModalDialog(
 
                 // Bottom Call Controls Dock (shown during active/ringing/connecting states)
                 if (!uiState.state.isTerminal) {
+                    val inactiveDockBtnBg = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color.White.copy(alpha = 0.15f)
+                    val inactiveDockIconTint = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -420,9 +437,10 @@ fun CallModalDialog(
                             .padding(bottom = 24.dp, start = 20.dp, end = 20.dp)
                             .testTag("call_controls_dock"),
                         shape = RoundedCornerShape(32.dp),
-                        color = Color(0xFF0B1329).copy(alpha = 0.95f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
-                        tonalElevation = 8.dp
+                        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xFF0B1329).copy(alpha = 0.95f),
+                        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+                        else BorderStroke(1.dp, Color.White.copy(alpha = 0.15f)),
+                        tonalElevation = if (isAuroraPulse) 0.dp else 8.dp
                     ) {
                         Row(
                             modifier = Modifier
@@ -440,13 +458,13 @@ fun CallModalDialog(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(if (uiState.isMuted) Color(0xFFE11D48) else Color.White.copy(alpha = 0.15f))
+                                    .background(if (uiState.isMuted) Color(0xFFE11D48) else inactiveDockBtnBg)
                                     .testTag("call_mute_button")
                             ) {
                                 Icon(
                                     imageVector = if (uiState.isMuted) Icons.Default.MicOff else Icons.Default.Mic,
                                     contentDescription = if (uiState.isMuted) "Unmute Microphone" else "Mute Microphone",
-                                    tint = Color.White
+                                    tint = if (uiState.isMuted) Color.White else inactiveDockIconTint
                                 )
                             }
 
@@ -467,13 +485,13 @@ fun CallModalDialog(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(if (isBoostedRoute) Color(0xFF10B981) else Color.White.copy(alpha = 0.15f))
+                                        .background(if (isBoostedRoute) Color(0xFF10B981) else inactiveDockBtnBg)
                                         .testTag("call_audio_route_button")
                                 ) {
                                     Icon(
                                         imageVector = audioIcon,
                                         contentDescription = "Select Audio Output (${uiState.activeAudioRoute.label})",
-                                        tint = if (isBoostedRoute) Color.Black else Color.White
+                                        tint = if (isBoostedRoute) Color.White else inactiveDockIconTint
                                     )
                                 }
 
@@ -506,13 +524,13 @@ fun CallModalDialog(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(if (uiState.isCameraEnabled) Color(0xFF6366F1) else Color.White.copy(alpha = 0.15f))
+                                    .background(if (uiState.isCameraEnabled) (if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF6366F1)) else inactiveDockBtnBg)
                                     .testTag("call_camera_toggle_button")
                             ) {
                                 Icon(
                                     imageVector = if (uiState.isCameraEnabled) Icons.Default.Videocam else Icons.Default.VideocamOff,
                                     contentDescription = if (uiState.isCameraEnabled) "Turn Camera Off" else "Turn Camera On",
-                                    tint = Color.White
+                                    tint = if (uiState.isCameraEnabled) Color.White else inactiveDockIconTint
                                 )
                             }
 
@@ -526,13 +544,13 @@ fun CallModalDialog(
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.15f))
+                                        .background(inactiveDockBtnBg)
                                         .testTag("call_flip_camera_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.FlipCameraAndroid,
                                         contentDescription = "Switch Front/Back Camera",
-                                        tint = Color.White
+                                        tint = inactiveDockIconTint
                                     )
                                 }
                             }
@@ -618,13 +636,15 @@ private fun PermissionRationaleCard(
         PermissionNeed.NONE -> "Grant audio/video permissions to continue."
     }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Surface(
         modifier = Modifier
             .fillMaxWidth(0.88f)
             .testTag("call_permission_rationale_card"),
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF0F172A),
-        border = BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.45f))
+        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xFF0F172A),
+        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+        else BorderStroke(1.dp, Color(0xFF818CF8).copy(alpha = 0.45f))
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
@@ -634,14 +654,14 @@ private fun PermissionRationaleCard(
             Icon(
                 imageVector = if (need == PermissionNeed.CAMERA) Icons.Default.Videocam else Icons.Default.Mic,
                 contentDescription = null,
-                tint = Color(0xFF818CF8),
+                tint = if (isAuroraPulse) AuroraPulseViolet else Color(0xFF818CF8),
                 modifier = Modifier.size(36.dp)
             )
             Text(
                 text = if (permanentlyDenied) "Permission Disabled in Settings" else "Permission Required",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White,
                 textAlign = TextAlign.Center
             )
             Text(
@@ -651,7 +671,7 @@ private fun PermissionRationaleCard(
                     message
                 },
                 fontSize = 13.sp,
-                color = Color(0xFFCBD5E1),
+                color = if (isAuroraPulse) AuroraPulseInkSecondary else Color(0xFFCBD5E1),
                 textAlign = TextAlign.Center
             )
 
@@ -662,7 +682,7 @@ private fun PermissionRationaleCard(
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("call_open_settings_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF6366F1))
+                    colors = ButtonDefaults.buttonColors(containerColor = if (isAuroraPulse) AuroraPulseRoyalBlue else Color(0xFF6366F1))
                 ) {
                     Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(8.dp))
@@ -675,7 +695,10 @@ private fun PermissionRationaleCard(
                         .fillMaxWidth()
                         .height(48.dp)
                         .testTag("call_grant_permission_button"),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981), contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF10B981),
+                        contentColor = if (isAuroraPulse) Color.White else Color.Black
+                    )
                 ) {
                     Text("Grant Permission", fontWeight = FontWeight.Bold)
                 }
@@ -687,7 +710,7 @@ private fun PermissionRationaleCard(
             ) {
                 Text(
                     text = if (isCallAlreadyActive) "Continue Audio Only" else "Cancel Call",
-                    color = Color(0xFF94A3B8)
+                    color = if (isAuroraPulse) AuroraPulseInkSecondary else Color(0xFF94A3B8)
                 )
             }
         }
@@ -701,13 +724,15 @@ private fun TerminalCallStatusCard(
     isLimitReached: Boolean,
     onClose: () -> Unit
 ) {
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Surface(
         modifier = Modifier
             .fillMaxWidth(0.88f)
             .testTag("call_terminal_status_card"),
         shape = RoundedCornerShape(24.dp),
-        color = Color(0xFF0F172A),
-        border = BorderStroke(
+        color = if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.DIALOG) else Color(0xFF0F172A),
+        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+        else BorderStroke(
             1.dp,
             if (isLimitReached) Color(0xFFF59E0B).copy(alpha = 0.6f) else Color(0xFFE11D48).copy(alpha = 0.55f)
         )
@@ -720,20 +745,20 @@ private fun TerminalCallStatusCard(
             Icon(
                 imageVector = Icons.Default.WarningAmber,
                 contentDescription = null,
-                tint = if (isLimitReached) Color(0xFFFBBF24) else Color(0xFFFB7185),
+                tint = if (isLimitReached) (if (isAuroraPulse) Color(0xFFD97706) else Color(0xFFFBBF24)) else Color(0xFFE11D48),
                 modifier = Modifier.size(38.dp)
             )
             Text(
                 text = title,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
+                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White,
                 textAlign = TextAlign.Center
             )
             Text(
                 text = detail,
                 fontSize = 13.sp,
-                color = Color(0xFFCBD5E1),
+                color = if (isAuroraPulse) AuroraPulseInkSecondary else Color(0xFFCBD5E1),
                 textAlign = TextAlign.Center,
                 lineHeight = 18.sp
             )
@@ -743,8 +768,13 @@ private fun TerminalCallStatusCard(
                     .fillMaxWidth()
                     .height(48.dp)
                     .testTag("call_error_close_button"),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                border = BorderStroke(
+                    1.dp,
+                    if (isAuroraPulse) AuroraPulseRoyalBlue.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.25f)
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White
+                )
             ) {
                 Text("Close", fontWeight = FontWeight.Bold)
             }

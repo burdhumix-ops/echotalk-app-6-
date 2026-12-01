@@ -1,5 +1,10 @@
 package co.znxdnd.echotalk.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -7,9 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -18,17 +25,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.lazy.LazyRow
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
+import co.znxdnd.echotalk.data.experience.ExperienceCoordinator
+import co.znxdnd.echotalk.data.experience.RoomActivityState
+import co.znxdnd.echotalk.data.experience.RoomTopicManager
+import co.znxdnd.echotalk.data.experience.SocialActivityAnalyzer
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.data.model.ChatRoom
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
-import co.znxdnd.echotalk.data.personalization.SmartPersonalizationEngine
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.components.AudioWaveformBar
+import co.znxdnd.echotalk.ui.components.DoodleCanvasDialog
 import co.znxdnd.echotalk.ui.components.EchoConfirmationSnackbarHost
 import co.znxdnd.echotalk.ui.components.InteractiveFilterPill
 import co.znxdnd.echotalk.ui.components.InteractiveSemanticButton
@@ -39,7 +61,14 @@ import co.znxdnd.echotalk.ui.components.SpeakerActivityState
 import co.znxdnd.echotalk.ui.components.SpeakerAvatarWaveHalo
 import co.znxdnd.echotalk.ui.components.PublicGroupChatTimelineView
 import co.znxdnd.echotalk.ui.components.rememberEchoConfirmationController
+import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
 import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 import co.znxdnd.echotalk.audio.SoundEffectManager
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import kotlinx.coroutines.delay
@@ -48,19 +77,26 @@ import kotlinx.coroutines.launch
 @Composable
 fun RoomsScreen(
     repository: EchoTalkRepository,
-    onOpenDoodle: () -> Unit
+    onOpenDoodle: () -> Unit = {}
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val view = androidx.compose.ui.platform.LocalView.current
     val rooms by repository.rooms.collectAsState()
     val currentUser by repository.currentUser.collectAsState()
     val activeRoomId by repository.activeRoomId.collectAsState()
+    val experienceCoordinator = remember(context) { ExperienceCoordinator.getInstance(context) }
     val personalizationManager = remember(context) { PersonalizationManager.getInstance(context) }
     val personalizationConfig by personalizationManager.config.collectAsState()
+    val cooldowns by experienceCoordinator.personalizationRepository.cooldowns.collectAsState()
     val confirmationController = rememberEchoConfirmationController()
+    val roomScope = rememberCoroutineScope()
 
     var showAdminPanel by remember { mutableStateOf(false) }
     var showMembersDrawer by remember { mutableStateOf(false) }
+    var showRoomDoodleDialog by remember { mutableStateOf(false) }
+    var showRoomChessDialog by remember { mutableStateOf(false) }
+    var isCreatingRoomChess by remember { mutableStateOf(false) }
+    var roomChessError by remember { mutableStateOf<String?>(null) }
     var messageText by remember(activeRoomId) {
         mutableStateOf(
             if (activeRoomId != null) personalizationManager.getRoomDraft(activeRoomId!!) else ""
@@ -84,6 +120,42 @@ fun RoomsScreen(
     }
 
     val activeRoom = rooms.find { it.id == activeRoomId }
+
+    val voiceRoomMicLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            isMicMuted = false
+        } else {
+            confirmationController.show("Microphone permission is needed to speak in the Voice Room.")
+        }
+    }
+
+    val toggleVoiceRoomMic: () -> Unit = {
+        if (!isMicMuted) {
+            isMicMuted = true
+        } else {
+            val hasMic = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+            if (hasMic) {
+                isMicMuted = false
+            } else {
+                voiceRoomMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        }
+    }
+
+    BackHandler(enabled = showRoomDoodleDialog || activeRoom != null) {
+        if (showRoomDoodleDialog) {
+            showRoomDoodleDialog = false
+        } else {
+            repository.setActiveRoom(null)
+            showAdminPanel = false
+            showMembersDrawer = false
+        }
+    }
 
     val savedRoomsScroll = remember { repository.getScrollPosition("tab:rooms") }
     val roomsListState = rememberLazyListState(
@@ -118,6 +190,8 @@ fun RoomsScreen(
         }
     }
 
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+
     Box(modifier = Modifier.fillMaxSize()) {
     // -------------------------------------------------------------
     // FULL-SCREEN ROOM VIEW (Dedicated 100% immersive mode)
@@ -126,10 +200,32 @@ fun RoomsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .echoScreenBackground()
         ) {
             // Slim borderless Room Header Bar
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN) else Color.Transparent)
+                    .registerPhysicsSurface(
+                        surfaceId = "room_header_bar_surface",
+                        material = SurfaceMaterial.WALKABLE_BAR,
+                        shape = SurfaceShape.RECTANGLE
+                    )
+                    .registerInteractiveElement(
+                        elementId = "room_header_bar_surface",
+                        isInteractive = true,
+                        isGrabbable = true,
+                        isSittable = true,
+                        anchors = listOf(
+                            InteractionAnchor("room_header_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                            InteractionAnchor("room_header_hang", AnchorRole.HANG_EDGE, 0.2f, 1f),
+                            InteractionAnchor("room_header_peek", AnchorRole.PEEK_CORNER, 0.88f, 1f)
+                        ),
+                        responseType = InteractiveResponseType.PEEK_EDGE,
+                        isSafeForAutonomousPlay = true
+                    )
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -186,11 +282,36 @@ fun RoomsScreen(
                         }
                     }
 
-                    // Top Controls: Members Drawer & Admin Button
+                    // Top Controls: Open Chess, Members Drawer & Admin Button
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    roomChessError = null
+                                    showRoomChessDialog = true
+                                }
+                                .testTag("room_open_chess_button"),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("♟️", fontSize = 11.sp)
+                                Text(
+                                    text = "Chess",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         Surface(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
@@ -251,8 +372,8 @@ fun RoomsScreen(
             AnimatedVisibility(visible = showAdminPanel && isUserAdminOrOwner) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF0F172A),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, Color(0xFF0F172A)),
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.VIOLET) else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
@@ -266,7 +387,11 @@ fun RoomsScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            Text(text = "Enforcing app_logic rules", fontSize = 10.sp, color = Color.Gray)
+                            Text(
+                                text = "Enforcing app_logic rules",
+                                fontSize = 10.sp,
+                                color = if (isAuroraPulse) AuroraPulseInkSecondary else Color.Gray
+                            )
                         }
 
                         Row(
@@ -334,7 +459,7 @@ fun RoomsScreen(
                             activeRoom.participants.forEach { person ->
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surface,
+                                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surface),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Row(
@@ -541,6 +666,10 @@ fun RoomsScreen(
                                 confirmationController.show("Something went wrong. Try again.")
                             }
                         },
+                        onOpenDoodle = {
+                            showRoomDoodleDialog = true
+                            onOpenDoodle()
+                        },
                         messageTextSizeSp = personalizationConfig.messageTextSizeSp,
                         modifier = Modifier.weight(1f)
                     )
@@ -599,8 +728,8 @@ fun RoomsScreen(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(20.dp))
                                     .clickable {
-                                        // Tap pod to toggle mic
-                                        isMicMuted = !isMicMuted
+                                        // Request RECORD_AUDIO before enabling live mic
+                                        toggleVoiceRoomMic()
                                     },
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 tonalElevation = 3.dp
@@ -662,7 +791,7 @@ fun RoomsScreen(
                                         .clickable {
                                             activeSpeakerName = spName
                                         },
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, MaterialTheme.colorScheme.surfaceVariant),
                                     tonalElevation = 3.dp
                                 ) {
                                     Column(
@@ -698,7 +827,7 @@ fun RoomsScreen(
                                         Text(
                                             text = if (isThisRemoteSpeaking) "Speaking" else "Listening",
                                             fontSize = 9.sp,
-                                            color = if (isThisRemoteSpeaking) Color(0xFF38BDF8) else Color.Gray,
+                                            color = if (isThisRemoteSpeaking) Color(0xFF38BDF8) else if (isAuroraPulse) AuroraPulseInkSecondary else Color.Gray,
                                             fontWeight = if (isThisRemoteSpeaking) FontWeight.Bold else FontWeight.Normal
                                         )
                                     }
@@ -745,7 +874,7 @@ fun RoomsScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
-                                onClick = { isMicMuted = !isMicMuted },
+                                onClick = { toggleVoiceRoomMic() },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (isMicMuted) Color(0xFFE11D48) else Color(0xFF10B981)
                                 ),
@@ -859,8 +988,69 @@ fun RoomsScreen(
                             confirmationController.show("Something went wrong. Try again.")
                         }
                     },
+                    onOpenDoodle = {
+                        showRoomDoodleDialog = true
+                        onOpenDoodle()
+                    },
+                    onSaveMoment = { savedMsg ->
+                        experienceCoordinator.personalMomentsManager.saveMessageMoment(
+                            message = savedMsg,
+                            sourceLabel = activeRoom.name,
+                            targetRoomId = activeRoom.id
+                        )
+                        co.znxdnd.echotalk.companion.controller.LivingCompanionController
+                            .getInstance(context)
+                            .onMomentSavedContext()
+                        confirmationController.show("Saved to your Moments.")
+                    },
                     messageTextSizeSp = personalizationConfig.messageTextSizeSp,
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (showRoomChessDialog) {
+                co.znxdnd.echotalk.ui.components.ChessChallengeComposerDialog(
+                    targetTitle = "Post Open Chess Challenge",
+                    subtitle = "First room member to accept plays immediately (10m expiry)",
+                    isSubmitting = isCreatingRoomChess,
+                    errorText = roomChessError,
+                    confirmLabel = "Post Open Challenge",
+                    onDismiss = { showRoomChessDialog = false },
+                    onConfirm = { preset, colorPref ->
+                        isCreatingRoomChess = true
+                        roomChessError = null
+                        roomScope.launch {
+                            val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                            val onlineReady = co.znxdnd.echotalk.data.remote.SupabaseConfig.isConfigured &&
+                                !repository.isPreSignInPreviewSession.value &&
+                                !repository.isOffline.value &&
+                                onlineRepo.currentUserId() != null
+                            if (!onlineReady) {
+                                isCreatingRoomChess = false
+                                roomChessError = "Sign in while online to post a live room challenge."
+                                return@launch
+                            }
+                            val res = onlineRepo.createChallenge(
+                                kind = "open_room",
+                                roomId = activeRoom.id,
+                                baseSeconds = preset.baseSeconds,
+                                incSeconds = preset.incrementSeconds,
+                                colorPref = colorPref
+                            )
+                            res.onSuccess { ch ->
+                                repository.sendRoomMessage(
+                                    roomId = activeRoom.id,
+                                    text = "♟️ Open Chess Challenge • ${preset.label} • Tap Accept to play! [echotalk:chess_open:${ch.id}|${preset.label}]"
+                                )
+                                isCreatingRoomChess = false
+                                showRoomChessDialog = false
+                                confirmationController.show("Open Chess Challenge posted!")
+                            }.onFailure { err ->
+                                isCreatingRoomChess = false
+                                roomChessError = err.message ?: "Unable to post open challenge"
+                            }
+                        }
+                    }
                 )
             }
         }
@@ -874,8 +1064,22 @@ fun RoomsScreen(
             "👑 VIP Lounge" -> rooms.filter { it.isSpecial }
             else -> rooms
         }
-        val orderedRooms = remember(filteredRooms, personalizationConfig) {
-            SmartPersonalizationEngine.rankRooms(filteredRooms, personalizationConfig)
+        val rankedRoomCandidates = remember(filteredRooms, personalizationConfig, cooldowns) {
+            experienceCoordinator.roomRecommendationRepository.getRankedRooms(
+                rooms = filteredRooms,
+                config = personalizationConfig,
+                cooldownUntilMap = cooldowns
+            )
+        }
+        val orderedRooms = remember(rankedRoomCandidates) { rankedRoomCandidates.map { it.item } }
+        val roomMetadataMap = remember(rooms) {
+            experienceCoordinator.roomRecommendationRepository.getMetadataMap(rooms)
+        }
+        val recentRoomToResume = remember(rooms, personalizationConfig) {
+            if (!personalizationConfig.personalizationEnabled) null
+            else personalizationConfig.recentRoomIds.firstOrNull()?.let { recentId ->
+                rooms.firstOrNull { it.id == recentId && it.isOpen && !it.locked }
+            }
         }
 
         val floatingBottomClearance = LocalFloatingBottomBarClearance.current
@@ -929,16 +1133,100 @@ fun RoomsScreen(
                 }
             }
 
+            if (recentRoomToResume != null && selectedCategory == "All Spaces") {
+                item(key = "rooms_continue_pill") {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                experienceCoordinator.feedbackManager.onRoomVisited(recentRoomToResume.id)
+                                repository.setActiveRoom(recentRoomToResume.id)
+                            },
+                        shape = RoundedCornerShape(16.dp),
+                        color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN),
+                        border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.CYAN)
+                        else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.History,
+                                    contentDescription = "Continue",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Jump back into ${recentRoomToResume.name}",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = SocialActivityAnalyzer.buildChapterHint(recentRoomToResume),
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Resume",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+
             // Sleek room cards with theme-aware interaction styling
-            items(orderedRooms, key = { it.id }) { room ->
+            itemsIndexed(orderedRooms, key = { _, room -> room.id }) { index, room ->
                 val isVoice = room.type == "voice"
+                val cardTint = when (index % 4) {
+                    0 -> AuroraGlassTint.CYAN
+                    1 -> AuroraGlassTint.BLUE
+                    2 -> AuroraGlassTint.VIOLET
+                    else -> AuroraGlassTint.PINK
+                }
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .animateItem()
+                        .viewportFadeIn(staggerIndex = index % 6, key = room.id)
+                        .registerPhysicsSurface(
+                            surfaceId = "room_card_${room.id}",
+                            material = SurfaceMaterial.INTERACTIVE_CARD,
+                            shape = SurfaceShape.RECTANGLE
+                        )
+                        .registerInteractiveElement(
+                            elementId = "room_card_${room.id}",
+                            isInteractive = true,
+                            isGrabbable = true,
+                            isPullable = true,
+                            isSittable = true,
+                            anchors = listOf(
+                                InteractionAnchor("room_card_${room.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                InteractionAnchor("room_card_${room.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                                InteractionAnchor("room_card_${room.id}_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                            ),
+                            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                            isSafeForAutonomousPlay = true
+                        )
                         .clip(RoundedCornerShape(24.dp))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp))
                         .clickable {
-                            if (room.id == "r-special" && !vipUnlocked && currentUser.role == "member") {
+                            if (room.id == "r-special" && !vipUnlocked && !isUserAdminOrOwner) {
                                 showVipPasscodeDialog = true
                             } else {
                                 personalizationManager.recordRoomVisit(room.id)
@@ -946,8 +1234,9 @@ fun RoomsScreen(
                             }
                         },
                     shape = RoundedCornerShape(24.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 3.dp
+                    color = echoAdaptiveSurfaceColor(cardTint),
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, cardTint) else androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = if (isAuroraPulse) 0.dp else 3.dp
                 ) {
                     Row(
                         modifier = Modifier
@@ -980,6 +1269,7 @@ fun RoomsScreen(
                             }
 
                             Column(modifier = Modifier.weight(1f)) {
+                                val roomMeta = roomMetadataMap[room.id] ?: RoomTopicManager.buildMetadata(room)
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1001,6 +1291,27 @@ fun RoomsScreen(
                                                 .background(Color(0x33FBBF24))
                                                 .padding(horizontal = 4.dp, vertical = 2.dp)
                                         )
+                                    } else {
+                                        val activityBg = when (roomMeta.activityState) {
+                                            RoomActivityState.LIVELY -> Color(0x2810B981)
+                                            RoomActivityState.ACTIVE -> Color(0x2438BDF8)
+                                            RoomActivityState.QUIET -> MaterialTheme.colorScheme.surfaceVariant
+                                        }
+                                        val activityInk = when (roomMeta.activityState) {
+                                            RoomActivityState.LIVELY -> Color(0xFF10B981)
+                                            RoomActivityState.ACTIVE -> MaterialTheme.colorScheme.primary
+                                            RoomActivityState.QUIET -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                        Text(
+                                            text = roomMeta.activityState.displayLabel,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = activityInk,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(activityBg)
+                                                .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
                                     }
                                 }
 
@@ -1012,7 +1323,7 @@ fun RoomsScreen(
                                 )
 
                                 Text(
-                                    text = room.description,
+                                    text = "${roomMeta.chapterHint} • ${room.description}",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
@@ -1031,16 +1342,17 @@ fun RoomsScreen(
         }
     }
 
-    // Modal for VIP Passcode
+    // Modal for VIP Lounge access (strictly enforces server-verified admin/owner role)
     if (showVipPasscodeDialog) {
         Dialog(onDismissRequest = { showVipPasscodeDialog = false }) {
             Surface(
                 modifier = Modifier
-                    .width(300.dp)
+                    .width(310.dp)
                     .wrapContentHeight(),
                 shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 8.dp
+                color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
+                border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG) else null,
+                tonalElevation = if (isAuroraPulse) 0.dp else 8.dp
             ) {
                 Column(
                     modifier = Modifier.padding(20.dp),
@@ -1048,23 +1360,15 @@ fun RoomsScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "VIP Lounge Passcode",
+                        text = "VIP Lounge Access",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Enter 4-digit VIP passkey to unlock (Try 7777 or Owner Code 9999)",
-                        fontSize = 11.sp,
+                        text = "Locked VIP rooms require an authenticated session with server-verified admin or owner permissions.",
+                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    OutlinedTextField(
-                        value = vipPasscodeInput,
-                        onValueChange = { vipPasscodeInput = it },
-                        placeholder = { Text("7777") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp)
                     )
 
                     if (vipPasscodeError.isNotEmpty()) {
@@ -1075,29 +1379,80 @@ fun RoomsScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.End
                     ) {
-                        TextButton(onClick = { showVipPasscodeDialog = false }) {
+                        TextButton(
+                            onClick = { showVipPasscodeDialog = false },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
                             Text("Cancel")
                         }
                         Button(
                             onClick = {
-                                if (vipPasscodeInput == "7777" || vipPasscodeInput == "9999" || vipPasscodeInput == "2024") {
-                                    vipUnlocked = true
-                                    showVipPasscodeDialog = false
-                                    personalizationManager.recordRoomVisit("r-special")
-                                    repository.setActiveRoom("r-special")
-                                    vipPasscodeError = ""
-                                } else {
-                                    vipPasscodeError = "Invalid VIP Passcode (Try 7777 or 9999)"
+                                roomScope.launch {
+                                    val result = repository.verifyAndUnlockRoleGateway()
+                                    if (result.isSuccess) {
+                                        vipUnlocked = true
+                                        showVipPasscodeDialog = false
+                                        vipPasscodeInput = ""
+                                        vipPasscodeError = ""
+                                        personalizationManager.recordRoomVisit("r-special")
+                                        repository.setActiveRoom("r-special")
+                                    } else {
+                                        vipPasscodeError = result.exceptionOrNull()?.message
+                                            ?: "Server-verified admin or owner role required."
+                                    }
                                 }
                             },
-                            shape = RoundedCornerShape(12.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("vip_verify_access_button")
                         ) {
-                            Text("Unlock")
+                            Text("Verify Access")
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showRoomDoodleDialog && activeRoom != null) {
+        DoodleCanvasDialog(
+            recipientName = activeRoom.name,
+            onDismiss = { showRoomDoodleDialog = false },
+            onSendDoodle = { viewOnce, strokeCount ->
+                val ok = repository.sendRoomMessage(
+                    roomId = activeRoom.id,
+                    text = if (viewOnce) "View-Once Doodle ($strokeCount strokes)" else "Doodle Artwork ($strokeCount strokes)",
+                    isDoodle = true,
+                    isViewOnce = viewOnce
+                )
+                showRoomDoodleDialog = false
+                if (ok) {
+                    EchoHapticManager.getInstance(context).performMessageSent(view)
+                    SoundEffectManager.getInstance(context).playSendMessage()
+                    confirmationController.show("Doodle shared in ${activeRoom.name}!")
+                } else {
+                    confirmationController.show("Could not send doodle right now.")
+                }
+            },
+            onSendRenderedDoodle = { viewOnce, strokeCount, renderedPath ->
+                val ok = repository.sendRoomMessage(
+                    roomId = activeRoom.id,
+                    text = if (viewOnce) "View-Once Doodle ($strokeCount strokes)" else "Doodle Artwork ($strokeCount strokes)",
+                    isDoodle = true,
+                    mediaUrl = renderedPath,
+                    isViewOnce = viewOnce
+                )
+                showRoomDoodleDialog = false
+                if (ok) {
+                    EchoHapticManager.getInstance(context).performMessageSent(view)
+                    SoundEffectManager.getInstance(context).playSendMessage()
+                    confirmationController.show("Doodle shared in ${activeRoom.name}!")
+                } else {
+                    confirmationController.show("Could not send doodle right now.")
+                }
+            }
+        )
     }
 
     val snackbarBottomOffset = if (activeRoom != null) 78.dp else (LocalFloatingBottomBarClearance.current + 10.dp)

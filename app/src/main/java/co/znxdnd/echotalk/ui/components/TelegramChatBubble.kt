@@ -30,14 +30,28 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import co.znxdnd.echotalk.audio.SoundEffectManager
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.ChatMessage
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
 import co.znxdnd.echotalk.utils.EchoHapticManager
+import kotlinx.coroutines.launch
 
 /**
  * Centered Telegram-style floating date divider capsule.
  */
 @Composable
 fun TelegramDateDivider(text: String, modifier: Modifier = Modifier) {
+    val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -46,12 +60,12 @@ fun TelegramDateDivider(text: String, modifier: Modifier = Modifier) {
     ) {
         Surface(
             shape = RoundedCornerShape(14.dp),
-            color = Color.Black.copy(alpha = 0.38f),
-            border = null
+            color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, Color.Black.copy(alpha = 0.38f)),
+            border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE) else null
         ) {
             Text(
                 text = text,
-                color = Color.White.copy(alpha = 0.92f),
+                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White.copy(alpha = 0.92f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 3.dp)
@@ -308,7 +322,27 @@ fun TelegramChatBubble(
                     shape = bubbleShape,
                     color = finalBubbleColor,
                     shadowElevation = 1.dp,
-                    modifier = Modifier.width(220.dp)
+                    modifier = Modifier
+                        .width(220.dp)
+                        .registerPhysicsSurface(
+                            surfaceId = "dm_text_bubble_gif_${message.id}",
+                            material = SurfaceMaterial.INTERACTIVE_CARD,
+                            shape = SurfaceShape.RECTANGLE
+                        )
+                        .registerInteractiveElement(
+                            elementId = "dm_text_bubble_gif_${message.id}",
+                            isInteractive = true,
+                            isGrabbable = true,
+                            isPullable = true,
+                            isSittable = true,
+                            anchors = listOf(
+                                InteractionAnchor("gif_bubble_${message.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                InteractionAnchor("gif_bubble_${message.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                                InteractionAnchor("gif_bubble_${message.id}_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                            ),
+                            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                            isSafeForAutonomousPlay = true
+                        )
                 ) {
                     Column {
                         Box(
@@ -401,7 +435,27 @@ fun TelegramChatBubble(
                     shape = bubbleShape,
                     color = finalBubbleColor,
                     shadowElevation = 1.dp,
-                    modifier = Modifier.wrapContentSize()
+                    modifier = Modifier
+                        .wrapContentSize()
+                        .registerPhysicsSurface(
+                            surfaceId = "dm_text_bubble_${message.id}",
+                            material = SurfaceMaterial.INTERACTIVE_CARD,
+                            shape = SurfaceShape.RECTANGLE
+                        )
+                        .registerInteractiveElement(
+                            elementId = "dm_text_bubble_${message.id}",
+                            isInteractive = true,
+                            isGrabbable = true,
+                            isPullable = true,
+                            isSittable = true,
+                            anchors = listOf(
+                                InteractionAnchor("dm_bubble_${message.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                InteractionAnchor("dm_bubble_${message.id}_hang", AnchorRole.HANG_EDGE, 0.15f, 0f),
+                                InteractionAnchor("dm_bubble_${message.id}_peek", AnchorRole.PEEK_CORNER, 0.88f, 0f)
+                            ),
+                            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                            isSafeForAutonomousPlay = true
+                        )
                 ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
@@ -524,10 +578,15 @@ fun TelegramChatBubble(
                         // 1v1 GAME CHALLENGE INLINE CARD
                         else if (message.isChallenge && message.challengeData != null) {
                             val challenge = message.challengeData
+                            val challengeScope = rememberCoroutineScope()
+                            var challengeActionState by remember(message.id, challenge.status) { mutableStateOf(challenge.status) }
+                            var isBusy by remember { mutableStateOf(false) }
+                            var challengeError by remember { mutableStateOf<String?>(null) }
+
                             Column(
                                 modifier = Modifier
                                     .padding(vertical = 4.dp)
-                                    .widthIn(min = 180.dp),
+                                    .widthIn(min = 195.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Row(
@@ -545,29 +604,116 @@ fun TelegramChatBubble(
                                     }
                                     Column {
                                         Text(
-                                            text = challenge.gameTitle,
+                                            text = challenge.gameTitle.ifBlank { "Grandmaster Chess" },
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 13.sp,
                                             color = textColor
                                         )
                                         Text(
-                                            text = "1v1 Grandmaster Duel",
+                                            text = "1v1 Casual • ${challenge.timeControlLabel.ifBlank { "5+0 Blitz" }} • ${challenge.preferredColor.replaceFirstChar { it.uppercase() }}",
                                             fontSize = 10.sp,
                                             color = metaColor
                                         )
                                     }
                                 }
 
-                                Button(
-                                    onClick = { onLaunchGame(challenge.gameId, challenge.challenger) },
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (isMe) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primary
-                                    ),
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text("⚔️ Play Match", fontSize = 12.sp, color = Color.White)
+                                if (!challengeError.isNullOrBlank()) {
+                                    Text(
+                                        text = challengeError!!,
+                                        fontSize = 10.sp,
+                                        color = Color(0xFFFCA5A5)
+                                    )
+                                }
+
+                                val isPendingRemote = !isMe && challenge.challengeId.isNotBlank() && challengeActionState == "pending"
+                                if (isPendingRemote) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                isBusy = true
+                                                challengeError = null
+                                                challengeScope.launch {
+                                                    val res = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                                                        .acceptOrDeclineChallenge(challengeId = challenge.challengeId, action = "accept")
+                                                    isBusy = false
+                                                    res.onSuccess { (_, gameDto) ->
+                                                        challengeActionState = "accepted"
+                                                        if (gameDto != null) {
+                                                            co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                                                                .setPendingNavigation(
+                                                                    co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                                                                        challengeId = challenge.challengeId,
+                                                                        gameId = gameDto.id,
+                                                                        opponentName = challenge.challenger
+                                                                    )
+                                                                )
+                                                        }
+                                                        onLaunchGame(challenge.gameId.ifBlank { "chess" }, challenge.challenger)
+                                                    }.onFailure { err ->
+                                                        challengeError = err.message ?: "Challenge unavailable"
+                                                    }
+                                                }
+                                            },
+                                            enabled = !isBusy,
+                                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981)),
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text(if (isBusy) "..." else "Accept", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                isBusy = true
+                                                challengeError = null
+                                                challengeScope.launch {
+                                                    co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                                                        .acceptOrDeclineChallenge(challengeId = challenge.challengeId, action = "decline")
+                                                    isBusy = false
+                                                    challengeActionState = "declined"
+                                                }
+                                            },
+                                            enabled = !isBusy,
+                                            shape = RoundedCornerShape(10.dp),
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Text("Decline", fontSize = 11.sp, color = textColor)
+                                        }
+                                    }
+                                } else {
+                                    val btnLabel = when (challengeActionState) {
+                                        "declined" -> "Declined"
+                                        "expired" -> "Expired"
+                                        "accepted" -> "⚔️ Open Live Match"
+                                        else -> "⚔️ Play Match"
+                                    }
+                                    Button(
+                                        onClick = {
+                                            if (challenge.challengeId.isNotBlank()) {
+                                                co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                                                    .setPendingNavigation(
+                                                        co.znxdnd.echotalk.data.remote.PendingChessNavigation(
+                                                            challengeId = challenge.challengeId,
+                                                            opponentName = if (isMe) challenge.opponent else challenge.challenger
+                                                        )
+                                                    )
+                                            }
+                                            onLaunchGame(challenge.gameId.ifBlank { "chess" }, challenge.challenger)
+                                        },
+                                        enabled = challengeActionState != "declined" && challengeActionState != "expired",
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isMe) Color.White.copy(alpha = 0.25f) else MaterialTheme.colorScheme.primary
+                                        ),
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(btnLabel, fontSize = 12.sp, color = Color.White)
+                                    }
                                 }
                             }
                         }

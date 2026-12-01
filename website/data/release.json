@@ -1,0 +1,43 @@
+{
+  "appName": "EchoTalks",
+  "packageName": "co.znxdnd.echotalk",
+  "githubRepo": "",
+  "tagline": "Real-time frosted-glass chat, live audio rooms, Chess arcade, EchoBot, and a living companion.",
+  "latest": {
+    "version": "1.0.0",
+    "versionCode": 1,
+    "channel": "Release",
+    "releaseDate": "2026-11-22",
+    "minAndroid": "Android 7.0+ (API 24)",
+    "targetAndroid": "Android 16 (API 36)",
+    "architectures": ["arm64-v8a", "armeabi-v7a"],
+    "fileName": "EchoTalks-v1.0.0.apk",
+    "downloadUrl": "/downloads/EchoTalks-v1.0.0.apk",
+    "fallbackMirrorUrl": "",
+    "fileSize": "88.3 MB",
+    "sha256": "5e36af0d7148374e922d8a7c7b2473d31e1071c1c5e9bc014f04324762b4d8e7",
+    "highlights": [
+      "iOS-inspired frosted glass messaging with 24-hour ephemeral DMs, reactions, stickers, and read-receipt toggles",
+      "Live Audio Rooms with spatial speaker stages, soundscapes, and real-time frequency visualizers",
+      "Built-in Arcade Hub featuring live Chess matches and multi-turn EchoBot companion assistance",
+      "3D displacement-driven Living Companion featuring articulated 5-finger hands, physical UI gripping, climbing, and 16 moods"
+    ]
+  },
+  "history": [
+    {
+      "version": "1.0.0",
+      "versionCode": 1,
+      "channel": "Release",
+      "releaseDate": "2026-11-22",
+      "fileSize": "88.3 MB",
+      "downloadUrl": "/downloads/EchoTalks-v1.0.0.apk",
+      "sha256": "5e36af0d7148374e922d8a7c7b2473d31e1071c1c5e9bc014f04324762b4d8e7",
+      "notes": [
+        "Initial public Android release of EchoTalks",
+        "Introduced Midnight Slate, Aurora Bloom, and Pink Blush visual themes",
+        "Added Living Companion with displacement-driven walking, climbing, balance recovery, 5-finger hands, and UI card interactions",
+        "Client-first privacy controls with local storage and optional user-owned backup"
+      ]
+    }
+  ]
+}

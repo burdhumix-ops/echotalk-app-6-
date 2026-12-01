@@ -379,7 +379,7 @@ private fun ThemesAndColorsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Built-in Presets (9)",
+                    text = "Built-in Presets (${AppTheme.entries.size})",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -394,6 +394,7 @@ private fun ThemesAndColorsSection(
 
         items(AppTheme.entries.toList()) { theme ->
             val isSelected = !isCustomActive && activeTheme == theme
+            val previewColors = remember(theme) { co.znxdnd.echotalk.ui.theme.ThemeManager.getCustomColors(theme) }
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -407,8 +408,15 @@ private fun ThemesAndColorsSection(
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(previewColors.bgGradient ?: previewColors.gradientBrush)
+                            .border(1.dp, Color.White.copy(alpha = 0.75f), CircleShape)
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = theme.displayName,

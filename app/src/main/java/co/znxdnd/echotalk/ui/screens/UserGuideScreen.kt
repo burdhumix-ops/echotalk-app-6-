@@ -3,7 +3,7 @@ package co.znxdnd.echotalk.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,6 +22,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import co.znxdnd.echotalk.ui.components.AdaptiveContainer
+import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
+import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 
 data class GuideTopic(
     val icon: ImageVector,
@@ -75,13 +79,17 @@ fun UserGuideScreen(
         )
     )
 
-    AdaptiveContainer(maxWidth = 720.dp) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .padding(horizontal = 20.dp, vertical = 16.dp)
-        ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (ThemeManager.colors.isAuroraPulse) {
+            AuroraPulseLivingBackground(modifier = Modifier.fillMaxSize())
+        }
+        AdaptiveContainer(maxWidth = 720.dp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .echoScreenBackground()
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
+            ) {
             // Header
             Row(
                 modifier = Modifier
@@ -120,8 +128,11 @@ fun UserGuideScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(bottom = 32.dp)
             ) {
-                items(topics) { topic ->
-                    GuideTopicCard(topic)
+                itemsIndexed(topics, key = { _, topic -> topic.title }) { index, topic ->
+                    Box(modifier = Modifier.viewportFadeIn(staggerIndex = index, key = topic.title)) {
+                        GuideTopicCard(topic)
+                    }
+                    }
                 }
             }
         }

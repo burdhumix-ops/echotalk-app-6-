@@ -72,9 +72,10 @@ class SyncManager private constructor(private val context: Context) {
     val pendingCount: Flow<Int> = queueManager.pendingTasks.map { it.size }
 
     init {
-        // Schedule WorkManager periodic sync to run reliably in background
+        // Schedule WorkManager periodic sync and quiet experience refresh in background
         try {
             SyncWorker.schedulePeriodicSync(context)
+            co.znxdnd.echotalk.worker.BackgroundTaskCoordinator.initializeBackgroundSchedules(context)
         } catch (e: Exception) {
             Log.w(TAG, "WorkManager periodic sync setup fallback: ${e.message}")
         }
@@ -106,7 +107,7 @@ class SyncManager private constructor(private val context: Context) {
                 }
 
                 val count = queueManager.flushQueue()
-                val remaining = queueManager.getPendingCount()
+                val remaining = queueManager.getRetryableCount()
                 if (remaining == 0) {
                     val now = System.currentTimeMillis()
                     _lastSyncTimestamp.value = now

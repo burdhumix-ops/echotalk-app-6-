@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -63,6 +64,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -150,7 +154,13 @@ fun ChatScreen(
     var lightboxMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var viewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
 
-    var messageText by remember { mutableStateOf("") }
+    val experienceCoordinator = remember(context) {
+        co.znxdnd.echotalk.data.experience.ExperienceCoordinator.getInstance(context)
+    }
+    val personalizationConfig by experienceCoordinator.personalizationManager.config.collectAsState()
+    var messageText by remember(recipientId) {
+        mutableStateOf(experienceCoordinator.conversationManager.loadDmDraft(recipientId))
+    }
     var isViewOnce by remember { mutableStateOf(false) }
     var isSending by remember { mutableStateOf(false) }
     var showAttachmentMenu by remember { mutableStateOf(false) }
@@ -302,6 +312,7 @@ fun ChatScreen(
                 hapticManager.performMessageSent(view)
                 soundEffectManager.playSendMessage()
                 messageText = ""
+                experienceCoordinator.conversationManager.onDmSent(recipientId)
                 pendingAttachmentUri = null
                 replyingToMessage = null
                 isViewOnce = false
@@ -602,7 +613,10 @@ fun ChatScreen(
         bottomBar = {
             IosMessageInputDock(
                 messageText = messageText,
-                onMessageChange = { messageText = it },
+                onMessageChange = {
+                    messageText = it
+                    experienceCoordinator.conversationManager.onDmDraftChanged(recipientId, it)
+                },
                 onSendMessage = { sendCurrentMessage() },
                 showAttachmentMenu = showAttachmentMenu,
                 onToggleAttachmentMenu = {
@@ -695,7 +709,7 @@ fun ChatScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background)
+                .echoScreenBackground()
                 .drawBehind {
                     drawCircle(
                         brush = Brush.radialGradient(
@@ -751,6 +765,45 @@ fun ChatScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center
                         )
+                        if (searchQuery.isBlank()) {
+                            val partnerUser = remember(users, recipientId, recipientName) {
+                                users.firstOrNull { it.id == recipientId } ?: User(
+                                    id = recipientId,
+                                    name = recipientName,
+                                    handle = "@user",
+                                    country = "Global",
+                                    countryCode = "GL",
+                                    gender = "Non-Binary",
+                                    age = 24,
+                                    online = true
+                                )
+                            }
+                            val convState = remember(partnerUser, combinedMessages, currentUser.name, personalizationConfig, messageText) {
+                                experienceCoordinator.conversationManager.loadDmExperience(
+                                    partner = partnerUser,
+                                    thread = combinedMessages,
+                                    currentUserName = currentUser.name,
+                                    config = personalizationConfig
+                                )
+                            }
+                            if (convState.sharedInterestLabel != null) {
+                                Text(
+                                    text = convState.sharedInterestLabel,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            convState.optionalStarters.forEach { starter ->
+                                AssistChip(
+                                    onClick = {
+                                        messageText = starter
+                                        experienceCoordinator.conversationManager.onDmDraftChanged(recipientId, starter)
+                                    },
+                                    label = { Text(starter, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                                )
+                            }
+                        }
                     }
                 }
             } else {
@@ -801,7 +854,8 @@ fun ChatScreen(
                             onOpenViewOnce = { viewOnceMessage = it },
                             onReactionTap = { emoji ->
                                 repository.addReactionToDM(recipientId, msg.id, emoji)
-                            }
+                            },
+                            modifier = Modifier.animateItem()
                         )
                     }
                 }
@@ -856,6 +910,19 @@ fun ChatScreen(
                 selectedMessageForMenu = null
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Original (${menuMsg.sender}): ${menuMsg.text.take(60)}")
+                }
+            },
+            onSaveMoment = {
+                experienceCoordinator.personalMomentsManager.saveMessageMoment(
+                    message = menuMsg,
+                    sourceLabel = recipientName,
+                    targetUserId = recipientId
+                )
+                co.znxdnd.echotalk.companion.controller.LivingCompanionController
+                    .getInstance(context)
+                    .onMomentSavedContext()
+                coroutineScope.launch {
+                    snackbarHostState.showSnackbar("Saved to your Moments")
                 }
             },
             onDismiss = { selectedMessageForMenu = null }
@@ -983,7 +1050,7 @@ fun ChatScreen(
         ModalBottomSheet(
             onDismissRequest = { showChatDrawer = false },
             modifier = Modifier.testTag("chat_drawer"),
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             tonalElevation = 6.dp
         ) {
             Column(

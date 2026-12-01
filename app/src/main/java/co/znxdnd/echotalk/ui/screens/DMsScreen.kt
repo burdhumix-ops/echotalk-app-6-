@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
@@ -32,7 +33,16 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.core.content.ContextCompat
+import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
+import co.znxdnd.echotalk.ui.theme.AuroraPulseRoyalBlue
+import co.znxdnd.echotalk.ui.theme.AuroraPulseViolet
 import co.znxdnd.echotalk.ui.theme.ThemeManager
+import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
+import co.znxdnd.echotalk.ui.theme.auroraGlassColor
+import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
+import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +73,13 @@ import co.znxdnd.echotalk.R
 import co.znxdnd.echotalk.ai.GeminiChatService
 import co.znxdnd.echotalk.calling.CallController
 import co.znxdnd.echotalk.calling.CallType
+import co.znxdnd.echotalk.companion.interaction.AnchorRole
+import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
+import co.znxdnd.echotalk.companion.interaction.InteractiveResponseType
+import co.znxdnd.echotalk.companion.interaction.registerInteractiveElement
+import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
+import co.znxdnd.echotalk.companion.physics.SurfaceShape
+import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.data.model.GameChallengeData
 import co.znxdnd.echotalk.data.model.User
@@ -291,6 +308,17 @@ fun DMsScreen(
             return
         }
 
+        BackHandler(enabled = !showFirestoreChatScreen) {
+            when {
+                selectedMessageForMenu != null -> selectedMessageForMenu = null
+                showStickerDrawer -> showStickerDrawer = false
+                showGamePicker -> showGamePicker = false
+                showPhotoEditorDialog -> showPhotoEditorDialog = false
+                showDoodleDialog -> showDoodleDialog = false
+                else -> repository.setActivePartner(null)
+            }
+        }
+
         val partnerThread = dms[activePartner.id] ?: emptyList()
         val dmHasMoreMap by repository.dmHasMore.collectAsState()
         val hasMoreOlderDms = SupabaseConfig.isConfigured && (dmHasMoreMap[activePartner.id] == true)
@@ -388,16 +416,39 @@ fun DMsScreen(
             }
         }
 
+        val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
+                .echoScreenBackground()
         ) {
             // Slim Borderless Telegram PM Top App Bar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.92f))
+                    .registerPhysicsSurface(
+                        surfaceId = "dm_active_header_surface",
+                        material = SurfaceMaterial.WALKABLE_BAR,
+                        shape = SurfaceShape.RECTANGLE
+                    )
+                    .registerInteractiveElement(
+                        elementId = "dm_active_header_surface",
+                        isInteractive = true,
+                        isGrabbable = true,
+                        isSittable = true,
+                        anchors = listOf(
+                            InteractionAnchor("dm_header_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                            InteractionAnchor("dm_header_hang", AnchorRole.HANG_EDGE, 0.2f, 1f),
+                            InteractionAnchor("dm_header_peek", AnchorRole.PEEK_CORNER, 0.88f, 1f)
+                        ),
+                        responseType = InteractiveResponseType.PEEK_EDGE,
+                        isSafeForAutonomousPlay = true
+                    )
+                    .background(
+                        if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN)
+                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
+                    )
             ) {
                 Row(
                     modifier = Modifier
@@ -698,7 +749,7 @@ fun DMsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xE61E293B))
+                        .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else Color(0xE61E293B))
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -711,7 +762,7 @@ fun DMsScreen(
                         },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFFFBBF24),
+                        color = if (isAuroraPulse) Color(0xFF92400E) else Color(0xFFFBBF24),
                         maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 8.dp)
@@ -750,10 +801,14 @@ fun DMsScreen(
 
             // 1v1 Game Challenge Drawer
             AnimatedVisibility(visible = showGamePicker) {
+                var selectedPreset by remember { mutableStateOf(co.znxdnd.echotalk.data.remote.ChessTimeControlPreset.BLITZ_5_0) }
+                var preferredColor by remember { mutableStateOf("random") }
+                var sendingChallenge by remember { mutableStateOf(false) }
+
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
-                    color = Color(0xFF0F172A),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.BLUE, Color(0xFF0F172A)),
+                    border = if (isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.BLUE) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
@@ -762,36 +817,113 @@ fun DMsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Challenge ${activePartner.name} to a 1v1 Match:",
+                                text = "Challenge ${activePartner.name} to 1v1 Chess:",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFFBBF24)
+                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color(0xFFFBBF24)
                             )
                             IconButton(onClick = { showGamePicker = false }) {
-                                Icon(Icons.Default.Close, contentDescription = null, tint = Color.Gray, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Close, contentDescription = null, tint = if (isAuroraPulse) AuroraPulseInkSecondary else Color.Gray, modifier = Modifier.size(16.dp))
+                            }
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(co.znxdnd.echotalk.data.remote.ChessTimeControlPreset.onlinePresets) { preset ->
+                                val active = selectedPreset == preset
+                                Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { selectedPreset = preset },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                ) {
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("random" to "Random Side", "white" to "Play White", "black" to "Play Black").forEach { (id, label) ->
+                                val active = preferredColor == id
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { preferredColor = id },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 5.dp)) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
                             }
                         }
 
                         Button(
                             onClick = {
-                                val chal = GameChallengeData(
-                                    gameId = "chess",
-                                    gameTitle = "Grandmaster Chess",
-                                    challenger = currentUser.name,
-                                    opponent = activePartner.name
-                                )
-                                repository.sendDM(
-                                    recipientId = activePartner.id,
-                                    text = "Sent a 1v1 challenge for Grandmaster Chess!",
-                                    challengeData = chal
-                                )
-                                showGamePicker = false
+                                if (sendingChallenge) return@Button
+                                sendingChallenge = true
+                                coroutineScope.launch {
+                                    val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
+                                    val canCreateOnline = SupabaseConfig.isConfigured &&
+                                        !repository.isPreSignInPreviewSession.value &&
+                                        !repository.isOffline.value &&
+                                        onlineRepo.currentUserId() != null
+                                    val remoteChallenge = if (canCreateOnline) {
+                                        onlineRepo.createChallenge(
+                                            kind = "friend",
+                                            toUserId = activePartner.id,
+                                            baseSeconds = selectedPreset.baseSeconds,
+                                            incSeconds = selectedPreset.incrementSeconds,
+                                            colorPref = preferredColor
+                                        ).getOrNull()
+                                    } else null
+
+                                    val chal = GameChallengeData(
+                                        gameId = "chess",
+                                        gameTitle = "Grandmaster Chess",
+                                        challenger = currentUser.name,
+                                        opponent = activePartner.name,
+                                        status = "pending",
+                                        challengeId = remoteChallenge?.id.orEmpty(),
+                                        challengeCode = remoteChallenge?.code.orEmpty(),
+                                        timeControlLabel = selectedPreset.label,
+                                        preferredColor = preferredColor,
+                                        expiresAtMs = System.currentTimeMillis() + 5 * 60_000L,
+                                        kind = "friend"
+                                    )
+                                    repository.sendDM(
+                                        recipientId = activePartner.id,
+                                        text = "Sent a ${selectedPreset.label} chess challenge!",
+                                        challengeData = chal
+                                    )
+                                    sendingChallenge = false
+                                    showGamePicker = false
+                                }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            enabled = !sendingChallenge,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("♟️ Challenge to Grandmaster Chess Duel")
+                            Text(
+                                if (sendingChallenge) "Sending Challenge..." else "♟️ Send ${selectedPreset.label} Challenge",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
                 }
@@ -821,8 +953,8 @@ fun DMsScreen(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                } else {
-                    // Default Telegram Dark Slate Wallpaper
+                } else if (!isAuroraPulse) {
+                    // Default Telegram Dark Slate Wallpaper (Aurora Pulse uses the living root gradient directly)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -830,7 +962,7 @@ fun DMsScreen(
                     )
                 }
 
-                if (chatBackground.scrimAlpha > 0f) {
+                if (chatBackground.scrimAlpha > 0f && (!isAuroraPulse || chatBackground.gradientColors != null || chatBackground.imageUrl != null)) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -886,6 +1018,59 @@ fun DMsScreen(
                         partnerThread
                     }
 
+                    if (displayedMessages.isEmpty() && !dmChatSearchActive) {
+                        item(key = "empty_dm_starters") {
+                            val expCoordinator = remember(context) {
+                                co.znxdnd.echotalk.data.experience.ExperienceCoordinator.getInstance(context)
+                            }
+                            val convExp = remember(activePartner, partnerThread, currentUser.name, personalizationConfig) {
+                                expCoordinator.conversationManager.loadDmExperience(
+                                    partner = activePartner,
+                                    thread = partnerThread,
+                                    currentUserName = currentUser.name,
+                                    config = personalizationConfig
+                                )
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (convExp.sharedInterestLabel != null) {
+                                    Text(
+                                        text = convExp.sharedInterestLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Text(
+                                    text = "Say hello to ${activePartner.name}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                convExp.optionalStarters.forEach { starter ->
+                                    AssistChip(
+                                        onClick = {
+                                            messageText = starter
+                                            personalizationManager.saveDmDraft(activePartner.id, starter)
+                                        },
+                                        label = {
+                                            Text(
+                                                text = starter,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     itemsIndexed(displayedMessages, key = { _, msg -> msg.id }) { index, msg ->
                         if (index == newMessagesDividerIndex && dmChatSearchQuery.isBlank()) {
                             ChatNewMessagesDivider()
@@ -897,63 +1082,69 @@ fun DMsScreen(
                             translatedCache[msg.id] ?: msg.text
                         } else msg.text
 
-                        TelegramDustDisintegrator(
-                            isDissolving = isDissolving,
-                            onDissolved = {
-                                val deletedIdx = partnerThread.indexOfFirst { it.id == msg.id }.coerceAtLeast(0)
-                                repository.deleteDM(activePartner.id, msg.id)
-                                dissolvingMessageIds.remove(msg.id)
-                                confirmationController.show(
-                                    message = "Message deleted.",
-                                    actionLabel = "Undo",
-                                    onAction = {
-                                        repository.restoreDMMessage(activePartner.id, msg, deletedIdx)
+                        Box(
+                            modifier = Modifier
+                                .animateItem()
+                                .viewportFadeIn(key = msg.id, slideOffsetDp = 12f)
+                        ) {
+                            TelegramDustDisintegrator(
+                                isDissolving = isDissolving,
+                                onDissolved = {
+                                    val deletedIdx = partnerThread.indexOfFirst { it.id == msg.id }.coerceAtLeast(0)
+                                    repository.deleteDM(activePartner.id, msg.id)
+                                    dissolvingMessageIds.remove(msg.id)
+                                    confirmationController.show(
+                                        message = "Message deleted.",
+                                        actionLabel = "Undo",
+                                        onAction = {
+                                            repository.restoreDMMessage(activePartner.id, msg, deletedIdx)
+                                        }
+                                    )
+                                }
+                            ) {
+                                TelegramChatBubble(
+                                    message = msg,
+                                    isMe = isMe,
+                                    bubbleColor = bubbleColor,
+                                    displayedText = displayedText,
+                                    onLongPress = {
+                                        selectedMessageForMenu = msg
+                                    },
+                                    onTap = {
+                                        if (msg.isViewOnce) {
+                                            activeViewOnceMessage = msg
+                                        } else {
+                                            val mUrl = msg.mediaUrl
+                                            val isOpenableMedia = msg.isDoodle || (!mUrl.isNullOrBlank() &&
+                                                (mUrl.startsWith("/") || mUrl.startsWith("http") || mUrl.startsWith("content://") || mUrl.startsWith("file://")))
+                                            if (isOpenableMedia) {
+                                                activeMediaLightboxMessage = msg
+                                            }
+                                        }
+                                    },
+                                    onViewOnceClick = {
+                                        activeViewOnceMessage = msg
+                                    },
+                                    onLaunchGame = { gameId, challenger ->
+                                        onLaunchGameChallenge(gameId, challenger)
+                                    },
+                                    onReactionClick = { emoji ->
+                                        repository.addReactionToDM(activePartner.id, msg.id, emoji)
+                                        confirmationController.show("Reaction added.")
+                                    },
+                                    messageTextSizeSp = personalizationConfig.messageTextSizeSp,
+                                    onRetryFailed = {
+                                        val (ok, err) = repository.retryFailedDM(activePartner.id, msg.id)
+                                        if (ok) {
+                                            EchoHapticManager.getInstance(context).performMessageSent(view)
+                                            SoundEffectManager.getInstance(context).playSendMessage()
+                                        } else {
+                                            sendErrorMessage = err
+                                            confirmationController.show("Something went wrong. Try again.")
+                                        }
                                     }
                                 )
                             }
-                        ) {
-                            TelegramChatBubble(
-                                message = msg,
-                                isMe = isMe,
-                                bubbleColor = bubbleColor,
-                                displayedText = displayedText,
-                                onLongPress = {
-                                    selectedMessageForMenu = msg
-                                },
-                                onTap = {
-                                    if (msg.isViewOnce) {
-                                        activeViewOnceMessage = msg
-                                    } else {
-                                        val mUrl = msg.mediaUrl
-                                        val isOpenableMedia = msg.isDoodle || (!mUrl.isNullOrBlank() &&
-                                            (mUrl.startsWith("/") || mUrl.startsWith("http") || mUrl.startsWith("content://") || mUrl.startsWith("file://")))
-                                        if (isOpenableMedia) {
-                                            activeMediaLightboxMessage = msg
-                                        }
-                                    }
-                                },
-                                onViewOnceClick = {
-                                    activeViewOnceMessage = msg
-                                },
-                                onLaunchGame = { gameId, challenger ->
-                                    onLaunchGameChallenge(gameId, challenger)
-                                },
-                                onReactionClick = { emoji ->
-                                    repository.addReactionToDM(activePartner.id, msg.id, emoji)
-                                    confirmationController.show("Reaction added.")
-                                },
-                                messageTextSizeSp = personalizationConfig.messageTextSizeSp,
-                                onRetryFailed = {
-                                    val (ok, err) = repository.retryFailedDM(activePartner.id, msg.id)
-                                    if (ok) {
-                                        EchoHapticManager.getInstance(context).performMessageSent(view)
-                                        SoundEffectManager.getInstance(context).playSendMessage()
-                                    } else {
-                                        sendErrorMessage = err
-                                        confirmationController.show("Something went wrong. Try again.")
-                                    }
-                                }
-                            )
                         }
                     }
                 }
@@ -1017,6 +1208,23 @@ fun DMsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .registerPhysicsSurface(
+                        surfaceId = "dm_smart_replies_surface",
+                        material = SurfaceMaterial.INTERACTIVE_CARD,
+                        shape = SurfaceShape.ROUNDED_BAR
+                    )
+                    .registerInteractiveElement(
+                        elementId = "dm_smart_replies_surface",
+                        isInteractive = true,
+                        isGrabbable = true,
+                        isSittable = true,
+                        anchors = listOf(
+                            InteractionAnchor("dm_replies_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                            InteractionAnchor("dm_replies_hang", AnchorRole.HANG_EDGE, 0.15f, 0f)
+                        ),
+                        responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                        isSafeForAutonomousPlay = true
+                    )
                     .padding(horizontal = 12.dp, vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -1051,7 +1259,7 @@ fun DMsScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFF1E1B2E),
+                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.PINK, Color(0xFF1E1B2E)),
                     border = BorderStroke(1.dp, Color(0xFFEF4444).copy(alpha = 0.5f))
                 ) {
                     Row(
@@ -1076,7 +1284,7 @@ fun DMsScreen(
                             val secs = recordDuration % 60
                             Text(
                                 text = "REC $mins:${secs.toString().padStart(2, '0')}",
-                                color = Color.White,
+                                color = if (isAuroraPulse) AuroraPulseInkPrimary else Color.White,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1085,7 +1293,10 @@ fun DMsScreen(
                                     .weight(1f)
                                     .height(8.dp)
                                     .clip(RoundedCornerShape(4.dp))
-                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .background(
+                                        if (isAuroraPulse) AuroraPulseInkPrimary.copy(alpha = 0.14f)
+                                        else Color.White.copy(alpha = 0.14f)
+                                    )
                             ) {
                                 Box(
                                     modifier = Modifier
@@ -1394,6 +1605,19 @@ fun DMsScreen(
                         }
                         selectedMessageForMenu = null
                     },
+                    onSaveMoment = {
+                        co.znxdnd.echotalk.data.experience.ExperienceCoordinator.getInstance(context)
+                            .personalMomentsManager
+                            .saveMessageMoment(
+                                message = menuMsg,
+                                sourceLabel = activePartner.name,
+                                targetUserId = activePartner.id
+                            )
+                        co.znxdnd.echotalk.companion.controller.LivingCompanionController
+                            .getInstance(context)
+                            .onMomentSavedContext()
+                        confirmationController.show("Saved to your Moments.")
+                    },
                     onDismiss = {
                         selectedMessageForMenu = null
                     }
@@ -1572,12 +1796,13 @@ fun DMsScreen(
         // TELEGRAM DMS LIST SCREEN (CHATS, FOLDERS, STORIES, COMPACT ROWS)
         // -------------------------------------------------------------
         val floatingBottomClearance = LocalFloatingBottomBarClearance.current
+        val isAuroraPulseList = ThemeManager.colors.isAuroraPulse
 
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .echoScreenBackground()
             ) {
                 // Slim Borderless Chats Header
                 Row(
@@ -1646,6 +1871,23 @@ fun DMsScreen(
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .registerPhysicsSurface(
+                            surfaceId = "dm_folder_tabs_surface",
+                            material = SurfaceMaterial.WALKABLE_BAR,
+                            shape = SurfaceShape.ROUNDED_BAR
+                        )
+                        .registerInteractiveElement(
+                            elementId = "dm_folder_tabs_surface",
+                            isInteractive = true,
+                            isGrabbable = true,
+                            isSittable = true,
+                            anchors = listOf(
+                                InteractionAnchor("dm_folders_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                InteractionAnchor("dm_folders_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                            ),
+                            responseType = InteractiveResponseType.PEEK_EDGE,
+                            isSafeForAutonomousPlay = true
+                        )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -1660,7 +1902,9 @@ fun DMsScreen(
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) Color(0xFF229ED9) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            color = if (isSelected) (if (isAuroraPulseList) AuroraPulseRoyalBlue else Color(0xFF229ED9))
+                            else echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                            border = if (!isSelected && isAuroraPulseList) auroraGlassBorder(0.75f, AuroraGlassTint.CYAN) else null,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable {
@@ -1685,14 +1929,20 @@ fun DMsScreen(
                                         modifier = Modifier
                                             .size(18.dp)
                                             .clip(CircleShape)
-                                            .background(if (isSelected) Color.White else Color(0xFFFBBF24)),
+                                            .background(
+                                                if (isSelected) Color.White
+                                                else if (isAuroraPulseList) AuroraPulseViolet
+                                                else Color(0xFFFBBF24)
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = "$count",
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.Black
+                                            color = if (isAuroraPulseList) {
+                                                if (isSelected) AuroraPulseInkPrimary else Color.White
+                                            } else Color.Black
                                         )
                                     }
                                 }
@@ -1705,6 +1955,23 @@ fun DMsScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .registerPhysicsSurface(
+                            surfaceId = "dm_search_box_surface",
+                            material = SurfaceMaterial.INTERACTIVE_CARD,
+                            shape = SurfaceShape.ROUNDED_BAR
+                        )
+                        .registerInteractiveElement(
+                            elementId = "dm_search_box_surface",
+                            isInteractive = true,
+                            isGrabbable = true,
+                            isSittable = true,
+                            anchors = listOf(
+                                InteractionAnchor("dm_search_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                InteractionAnchor("dm_search_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                            ),
+                            responseType = InteractiveResponseType.PEEK_EDGE,
+                            isSafeForAutonomousPlay = true
+                        )
                         .padding(horizontal = 14.dp, vertical = 4.dp)
                 ) {
                     TextField(
@@ -1963,7 +2230,7 @@ fun DMsScreen(
                             }
                         }
                     } else {
-                        items(filteredPartners, key = { it.id }) { partner ->
+                        itemsIndexed(filteredPartners, key = { _, partner -> partner.id }) { index, partner ->
                             val thread = dms[partner.id] ?: emptyList()
                             val lastMsg = thread.lastOrNull()
                             val isRequest = !partner.isFriend
@@ -1974,6 +2241,11 @@ fun DMsScreen(
                             val isArchivedTab = selectedFolderTab == "archive"
                             val isDissolvingConv = dissolvingConversationIds.contains(partner.id)
 
+                            Box(
+                                modifier = Modifier
+                                    .animateItem()
+                                    .viewportFadeIn(staggerIndex = index % 6, key = partner.id, slideOffsetDp = 12f)
+                            ) {
                             TelegramDustDisintegrator(
                                 isDissolving = isDissolvingConv,
                                 onDissolved = {
@@ -2099,9 +2371,35 @@ fun DMsScreen(
                                 }
                             ) {
                                 Surface(
-                                    color = if (isPinned) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f) else MaterialTheme.colorScheme.background,
+                                    color = if (isAuroraPulseList) {
+                                        auroraGlassColor(if (isPinned) AuroraGlassTint.VIOLET else AuroraGlassTint.CYAN)
+                                            .copy(alpha = if (isPinned) 0.78f else 0.42f)
+                                    } else if (isPinned) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
+                                    } else {
+                                        MaterialTheme.colorScheme.background
+                                    },
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .registerPhysicsSurface(
+                                            surfaceId = "dm_box_card_${partner.id}",
+                                            material = SurfaceMaterial.INTERACTIVE_CARD,
+                                            shape = SurfaceShape.RECTANGLE
+                                        )
+                                        .registerInteractiveElement(
+                                            elementId = "dm_box_card_${partner.id}",
+                                            isInteractive = true,
+                                            isGrabbable = true,
+                                            isPullable = true,
+                                            isSittable = true,
+                                            anchors = listOf(
+                                                InteractionAnchor("dm_row_${partner.id}_sit", AnchorRole.SIT_SPOT, 0.5f, 0f),
+                                                InteractionAnchor("dm_row_${partner.id}_hang", AnchorRole.HANG_EDGE, 0.14f, 0f),
+                                                InteractionAnchor("dm_row_${partner.id}_peek", AnchorRole.PEEK_CORNER, 0.9f, 0f)
+                                            ),
+                                            responseType = InteractiveResponseType.ELASTIC_NUDGE,
+                                            isSafeForAutonomousPlay = true
+                                        )
                                         .testTag("dm_conversation_row_${partner.id}")
                                 ) {
                                     // Telegram Compact Chat Row
@@ -2244,11 +2542,12 @@ fun DMsScreen(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    if (isLastFromMe && lastMsg != null) {
+                                                    val outgoingStatus = if (isLastFromMe) lastMsg?.status else null
+                                                    if (outgoingStatus != null) {
                                                         TelegramStatusTicks(
-                                                            status = lastMsg.status,
+                                                            status = outgoingStatus,
                                                             isOutgoing = true,
-                                                            tint = if (lastMsg.status == "seen") Color(0xFF34B7F1) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                                            tint = if (outgoingStatus == "seen") Color(0xFF34B7F1) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                                                         )
                                                     }
 
@@ -2330,6 +2629,7 @@ fun DMsScreen(
                                 }
                             }
                         }
+                            }
                     }
                 }
 
@@ -2344,7 +2644,7 @@ fun DMsScreen(
                         repository.setActivePartner(firstPartner.id)
                     }
                 },
-                containerColor = Color(0xFF229ED9),
+                containerColor = if (isAuroraPulseList) AuroraPulseRoyalBlue else Color(0xFF229ED9),
                 contentColor = Color.White,
                 shape = CircleShape,
                 modifier = Modifier
@@ -2365,9 +2665,9 @@ fun DMsScreen(
                 Snackbar(
                     snackbarData = data,
                     shape = RoundedCornerShape(14.dp),
-                    containerColor = Color(0xFF1E293B),
-                    contentColor = Color.White,
-                    actionColor = Color(0xFF38BDF8)
+                    containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG, Color(0xFF1E293B)),
+                    contentColor = if (isAuroraPulseList) AuroraPulseInkPrimary else Color.White,
+                    actionColor = if (isAuroraPulseList) AuroraPulseRoyalBlue else Color(0xFF38BDF8)
                 )
             }
         }
@@ -2393,7 +2693,7 @@ fun DMsScreen(
             ModalBottomSheet(
                 onDismissRequest = { selectedPartnerForActions = null },
                 shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
+                containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
                 tonalElevation = 6.dp,
                 modifier = Modifier.testTag("conversation_actions_sheet")
             ) {
@@ -2745,12 +3045,14 @@ fun ChatBackgroundDialog(
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
+        val isAuroraDialog = ThemeManager.colors.isAuroraPulse
         Surface(
             modifier = Modifier
                 .width(320.dp)
                 .wrapContentHeight(),
             shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
+            color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
+            border = if (isAuroraDialog) auroraGlassBorder(1f, AuroraGlassTint.DIALOG) else null,
             tonalElevation = 8.dp
         ) {
             Column(

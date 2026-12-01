@@ -51,7 +51,8 @@ data class ThemeCustomColors(
     val ambientGlowColor: Color,
     val unreadBadgeColor: Color,
     val borderStroke: Color,
-    val isDark: Boolean
+    val isDark: Boolean,
+    val isAuroraPulse: Boolean = false
 )
 
 /**
@@ -145,10 +146,14 @@ object ThemeManager {
 
     /**
      * Returns whether the given theme is a dark theme.
-     * Note: PINK_BLUSH, CLASSIC, WARM_SAND, and AURORA_BLOOM are bright/light themes.
+     * Note: PINK_BLUSH, CLASSIC, WARM_SAND, AURORA_BLOOM, and AURORA_PULSE are bright/light themes.
      */
     fun isDark(theme: AppTheme = currentTheme.value): Boolean {
-        return theme != AppTheme.CLASSIC && theme != AppTheme.WARM_SAND && theme != AppTheme.PINK_BLUSH && theme != AppTheme.AURORA_BLOOM
+        return theme != AppTheme.CLASSIC &&
+            theme != AppTheme.WARM_SAND &&
+            theme != AppTheme.PINK_BLUSH &&
+            theme != AppTheme.AURORA_BLOOM &&
+            theme != AppTheme.AURORA_PULSE
     }
 
     /**
@@ -180,50 +185,57 @@ object ThemeManager {
         val isDarkTheme = isDark(theme)
 
         return if (!isDarkTheme) {
-            // Light / Pink Theme Semantic Palette (Section 5)
+            // Light / Bright Theme Semantic Palette (Section 5)
             SemanticInteractionColors(
-                blueConfirm = Color(0xFF3478F6),            // Accepted / Confirmed
-                blueConfirmContainer = Color(0xFFEFF6FF),
+                blueConfirm = if (theme == AppTheme.AURORA_PULSE) AuroraPulseElectricBlue else Color(0xFF3478F6),
+                blueConfirmContainer = if (theme == AppTheme.AURORA_PULSE) AuroraPulseSurfaceBlueGlass else Color(0xFFEFF6FF),
                 onBlueConfirm = Color.White,
 
-                redDestructive = Color(0xFFD92D3A),         // Deleted / Destructive
-                redDestructiveContainer = Color(0xFFFFE4E6),
+                redDestructive = if (theme == AppTheme.AURORA_PULSE) Color(0xFFD91E5A) else Color(0xFFD92D3A),
+                redDestructiveContainer = if (theme == AppTheme.AURORA_PULSE) Color(0xD9FFE0EE) else Color(0xFFFFE4E6),
                 onRedDestructive = Color.White,
 
                 redRejected = Color(0xFFE5484D),            // Rejected / Declined
 
-                greenSuccess = Color(0xFF239B69),           // Success
-                greenSuccessContainer = Color(0xFFECFDF5),
+                greenSuccess = if (theme == AppTheme.AURORA_PULSE) Color(0xFF009E7A) else Color(0xFF239B69),
+                greenSuccessContainer = if (theme == AppTheme.AURORA_PULSE) Color(0xD9D4FFF4) else Color(0xFFECFDF5),
                 onGreenSuccess = Color.White,
 
                 warning = Color(0xFFE6A23C),                // Warning
-                warningContainer = Color(0xFFFFFBEB),
+                warningContainer = if (theme == AppTheme.AURORA_PULSE) Color(0xE0FFF4D6) else Color(0xFFFFFBEB),
                 onWarning = Color(0xFF78350F),
 
-                info = Color(0xFF3478F6),                   // Information
+                info = if (theme == AppTheme.AURORA_PULSE) AuroraPulseCyan else Color(0xFF3478F6),
 
                 pinkHighlight = when (theme) {
+                    AppTheme.AURORA_PULSE -> AuroraPulseViolet
                     AppTheme.AURORA_BLOOM -> AuroraLightPrimary
                     AppTheme.PINK_BLUSH -> Color(0xFFE85D9E)
                     else -> Color(0xFF4568E8)
                 },
                 pinkHighlightContainer = when (theme) {
+                    AppTheme.AURORA_PULSE -> Color(0x3D8245F5)
                     AppTheme.AURORA_BLOOM -> AuroraLightSelectedSurface
                     AppTheme.PINK_BLUSH -> Color(0xFFFCE0EC)
                     else -> Color(0xFFE9EDFF)
                 },
                 onPinkHighlight = Color.White,
 
-                neutralInactive = Color(0xFFB8A5AF),        // Inactive
-                neutralInactiveContainer = Color(0xFFF3F4F6),
-                onNeutralInactive = Color(0xFF382331),
+                neutralInactive = if (theme == AppTheme.AURORA_PULSE) Color(0xFF7B8FD1) else Color(0xFFB8A5AF),
+                neutralInactiveContainer = if (theme == AppTheme.AURORA_PULSE) Color(0xC2DCE8FF) else Color(0xFFF3F4F6),
+                onNeutralInactive = if (theme == AppTheme.AURORA_PULSE) AuroraPulseInkPrimary else Color(0xFF382331),
 
                 selectedBorder = when (theme) {
+                    AppTheme.AURORA_PULSE -> AuroraPulseCyan
                     AppTheme.AURORA_BLOOM -> AuroraLightBorder
                     AppTheme.PINK_BLUSH -> Color(0xFFF5C5D9)
                     else -> Color(0xFFE2E6F0)
                 },
-                selectedGlow = if (theme == AppTheme.AURORA_BLOOM) Color(0x337867D8) else Color(0x33E85D9E)
+                selectedGlow = when (theme) {
+                    AppTheme.AURORA_PULSE -> Color(0x4D8245F5)
+                    AppTheme.AURORA_BLOOM -> Color(0x337867D8)
+                    else -> Color(0x33E85D9E)
+                }
             )
         } else {
             // Dark Theme Semantic Palette (Section 5)
@@ -391,6 +403,20 @@ object ThemeManager {
                 borderStroke = AuroraLightBorder,
                 isDark = false
             )
+            AppTheme.AURORA_PULSE -> ThemeCustomColors(
+                theme = theme,
+                primaryAccent = AuroraPulseElectricBlue,
+                secondaryAccent = AuroraPulseViolet,
+                gradientBrush = AuroraPulseMainGradient,
+                bgGradient = AuroraPulseLivingSpectrumGradient,
+                cardBackground = AuroraPulseSurfaceCyanGlass,
+                surfaceTranslucent = AuroraPulseSurfaceBlueGlass,
+                ambientGlowColor = Color(0x4D00C8F4),
+                unreadBadgeColor = AuroraPulseMagenta,
+                borderStroke = AuroraPulseBorderGlow,
+                isDark = false,
+                isAuroraPulse = true
+            )
         }
     }
 
@@ -525,7 +551,7 @@ object ThemeManager {
 /**
  * DynamicThemeProvider: Injects ThemeManager, dynamic ThemeCustomColors,
  * SemanticInteractionColors, SemanticColorTokens, and scaled curated typography into the Compose tree.
- * Seamlessly switches between the 9 built-in themes and up to 10 user-saved custom themes.
+ * Seamlessly switches between the built-in themes and up to 10 user-saved custom themes.
  */
 @Composable
 fun DynamicThemeProvider(

@@ -742,6 +742,29 @@ class PersonalizationManager private constructor(context: Context) {
     }
 
     /**
+     * Clears only user-specific drafts, recent rooms, conversations, and search history on Log Out,
+     * preserving device-wide theme, font, density, and motion preferences.
+     */
+    fun clearUserSessionActivityOnly() {
+        runCatching {
+            prefs.edit()
+                .remove("recent_room_ids")
+                .remove("room_visit_counts")
+                .remove("recent_conversation_ids")
+                .remove("last_selected_tab_id")
+                .remove("dm_drafts")
+                .remove("room_drafts")
+                .remove("recent_discover_searches")
+                .remove("recent_dm_searches")
+                .remove("last_discover_search_query")
+                .remove("last_dm_search_query")
+                .remove("last_dm_folder_tab")
+                .apply()
+            _config.value = loadConfig()
+        }
+    }
+
+    /**
      * Clears all locally stored personalization history, adaptive memory, and saved custom presets,
      * restoring safe factory defaults while preserving the user's personalization opt-in/opt-out choice.
      */
@@ -751,6 +774,14 @@ class PersonalizationManager private constructor(context: Context) {
         _config.value = PersonalizationConfig(
             customThemes = getDefaultCustomThemes(),
             personalizationEnabled = keepEnabled
+        )
+    }
+
+    fun wipeAllForAccountDeletion() {
+        prefs.edit().clear().apply()
+        _config.value = PersonalizationConfig(
+            customThemes = getDefaultCustomThemes(),
+            personalizationEnabled = true
         )
     }
 }

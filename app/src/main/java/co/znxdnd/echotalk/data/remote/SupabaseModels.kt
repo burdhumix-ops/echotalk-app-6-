@@ -190,7 +190,13 @@ data class ChallengePayloadDto(
     @SerialName("game_title") val gameTitle: String = "",
     val challenger: String = "",
     val opponent: String = "",
-    val status: String = "pending"
+    val status: String = "pending",
+    @SerialName("challenge_id") val challengeId: String = "",
+    @SerialName("challenge_code") val challengeCode: String = "",
+    @SerialName("time_control_label") val timeControlLabel: String = "5+0 Blitz",
+    @SerialName("preferred_color") val preferredColor: String = "random",
+    @SerialName("expires_at_ms") val expiresAtMs: Long = 0L,
+    val kind: String = "friend"
 )
 
 @Serializable
@@ -217,8 +223,14 @@ data class DirectMessageDto(
     @SerialName("delivery_status") val deliveryStatus: String = "sent",
     val reactions: Map<String, Int> = emptyMap(),
     @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
     @SerialName("edited_at") val editedAt: String? = null,
     @SerialName("unsent_at") val unsentAt: String? = null
+)
+
+@Serializable
+data class DirectMessageReactionsPatchDto(
+    val reactions: Map<String, Int>
 )
 
 @Serializable
@@ -267,6 +279,14 @@ data class ArcadeSessionDto(
     @SerialName("captured_black") val capturedBlack: List<String> = emptyList(),
     @SerialName("last_move_description") val lastMoveDescription: String = "",
     val winner: String? = null,
+    @SerialName("current_fen") val currentFen: String = "",
+    @SerialName("move_history") val moveHistory: List<String> = emptyList(),
+    @SerialName("white_time_ms") val whiteTimeMs: Long = 300_000L,
+    @SerialName("black_time_ms") val blackTimeMs: Long = 300_000L,
+    @SerialName("last_move_from_row") val lastMoveFromRow: Int? = null,
+    @SerialName("last_move_from_col") val lastMoveFromCol: Int? = null,
+    @SerialName("last_move_to_row") val lastMoveToRow: Int? = null,
+    @SerialName("last_move_to_col") val lastMoveToCol: Int? = null,
     @SerialName("updated_at") val updatedAt: String? = null
 )
 
@@ -388,6 +408,21 @@ object SupabaseMappers {
 
     fun computeRoomRetentionHours(isSpecial: Boolean): Int = if (isSpecial) 48 else 24
 
+    fun dmPermissionsToDb(value: String?): String {
+        return when (value?.trim()?.lowercase(Locale.US)) {
+            "approved connections", "friends_only", "friends" -> "friends"
+            "nobody", "none" -> "nobody"
+            else -> "everyone"
+        }
+    }
+
+    fun dmPermissionsToUi(dbValue: String?): String {
+        return when (dbValue?.trim()?.lowercase(Locale.US)) {
+            "friends", "friends_only", "approved connections", "nobody" -> "Approved Connections"
+            else -> "Everyone"
+        }
+    }
+
     fun ProfileDto.toDomain(
         isFriend: Boolean = false,
         friendStatus: String = if (isFriend) "accepted" else "none",
@@ -447,15 +482,35 @@ object SupabaseMappers {
     }
 
     fun RoomMessageDto.toDomain(): ChatMessage {
+        val openChallengeMatch = Regex("""\[echotalk:chess_open:([^|\]]+)(?:\|([^\]]+))?\]""").find(content)
+        val parsedChallenge = openChallengeMatch?.let { m ->
+            val cid = m.groupValues.getOrNull(1).orEmpty()
+            val label = m.groupValues.getOrNull(2).orEmpty().ifBlank { "5+0 Blitz" }
+            GameChallengeData(
+                gameId = "chess",
+                gameTitle = "Grandmaster Chess",
+                challenger = senderName,
+                opponent = "Open Room",
+                status = "pending",
+                challengeId = cid,
+                timeControlLabel = label,
+                kind = "open_room"
+            )
+        }
+        val cleanedContent = if (openChallengeMatch != null) {
+            content.replace(openChallengeMatch.value, "").trim()
+        } else content
         return ChatMessage(
             id = id ?: clientMsgId ?: "rm-${System.currentTimeMillis()}",
             sender = senderName,
-            text = content,
+            text = cleanedContent,
             timestamp = formatDisplayTime(createdAt),
             status = "delivered",
             mediaUrl = mediaUrl,
             isAudio = messageType == "audio",
             audioDuration = audioDuration,
+            isChallenge = parsedChallenge != null,
+            challengeData = parsedChallenge,
             reactions = reactions,
             isSticker = messageType == "sticker",
             isGif = messageType == "gif",
@@ -472,8 +527,10 @@ object SupabaseMappers {
             "delivered" -> "delivered"
             else -> "sent"
         }
+        val createdMs = parseIsoMillis(createdAt) ?: System.currentTimeMillis()
+        val expiresMs = parseIsoMillis(expiresAt) ?: (createdMs + 24 * 60 * 60 * 1000L)
         return ChatMessage(
-            id = id ?: clientMsgId ?: "dm-${System.currentTimeMillis()}",
+            id = id ?: clientMsgId ?: "dm-$createdMs",
             sender = senderName,
             text = content,
             timestamp = formatDisplayTime(createdAt),
@@ -492,7 +549,13 @@ object SupabaseMappers {
                     gameTitle = it.gameTitle,
                     challenger = it.challenger,
                     opponent = it.opponent,
-                    status = it.status
+                    status = it.status,
+                    challengeId = it.challengeId,
+                    challengeCode = it.challengeCode,
+                    timeControlLabel = it.timeControlLabel,
+                    preferredColor = it.preferredColor,
+                    expiresAtMs = it.expiresAtMs,
+                    kind = it.kind
                 )
             },
             reactions = reactions,
@@ -503,7 +566,9 @@ object SupabaseMappers {
             forwardedFrom = forwardedFrom,
             replyToId = replyToId,
             replyToSender = replyToSender,
-            replyToText = replyToText
+            replyToText = replyToText,
+            timestampMillis = createdMs,
+            expiresAtMillis = expiresMs
         )
     }
 
@@ -519,7 +584,15 @@ object SupabaseMappers {
             capturedBlack = capturedBlack,
             lastMoveDescription = lastMoveDescription,
             winner = winner,
-            updatedAt = parseIsoMillis(updatedAt) ?: System.currentTimeMillis()
+            updatedAt = parseIsoMillis(updatedAt) ?: System.currentTimeMillis(),
+            lastMoveFromRow = lastMoveFromRow,
+            lastMoveFromCol = lastMoveFromCol,
+            lastMoveToRow = lastMoveToRow,
+            lastMoveToCol = lastMoveToCol,
+            currentFen = currentFen,
+            moveHistory = moveHistory,
+            whiteTimeMs = whiteTimeMs,
+            blackTimeMs = blackTimeMs
         )
     }
 }

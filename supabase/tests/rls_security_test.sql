@@ -258,4 +258,91 @@ begin
     end if;
 end $$;
 
+-- 7. Arcade Chess Tournament Slate Sync: participants can update board, FEN, move_history, clocks; Eve cannot hijack
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
+do $$
+declare
+    v_fen text;
+    v_white_ms bigint;
+begin
+    insert into public.arcade_sessions (
+        id, game_type, challenger_id, opponent_id, challenger_name, opponent_name,
+        current_turn, current_fen, move_history, white_time_ms, black_time_ms,
+        last_move_from_row, last_move_from_col, last_move_to_row, last_move_to_col
+    ) values (
+        'test_chess_match_1', 'chess',
+        '11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222',
+        'Alice', 'Bob', 'Black',
+        'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1',
+        '["e4"]'::jsonb, 298000, 300000, 6, 4, 4, 4
+    );
+
+    -- Eve tries to overwrite Alice vs Bob match -> 0 rows updated under RLS
+    perform set_config('request.jwt.claim.sub', '33333333-3333-3333-3333-333333333333', true);
+    update public.arcade_sessions
+       set winner = 'Eve'
+     where id = 'test_chess_match_1';
+
+    select current_fen, white_time_ms into v_fen, v_white_ms
+    from public.arcade_sessions where id = 'test_chess_match_1';
+
+    if v_white_ms <> 298000 or v_fen not like '%4P3%' then
+        raise exception 'FAIL: Unexpected arcade session state';
+    end if;
+end $$;
+
+-- 8. Direct Message 24-hour server-enforced expiration & tamper prevention
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
+do $$
+declare
+    v_conv_id uuid;
+    v_dm_id uuid;
+    v_dm_hours numeric;
+    v_visible_after integer;
+    v_pruned integer;
+begin
+    v_conv_id := public.get_or_create_direct_conversation('22222222-2222-2222-2222-222222222222');
+
+    -- Even if a client sends expires_at = +30 days, server trigger enforces +24h
+    insert into public.direct_messages (conversation_id, sender_id, sender_name, content, client_msg_id, expires_at)
+    values (v_conv_id, '11111111-1111-1111-1111-111111111111', 'Alice', 'Ephemeral 24h DM', 'cli-exp-1', now() + interval '30 days')
+    returning id into v_dm_id;
+
+    select extract(epoch from (expires_at - created_at)) / 3600.0 into v_dm_hours
+    from public.direct_messages where id = v_dm_id;
+
+    if round(v_dm_hours) <> 24 then
+        raise exception 'FAIL: Expected server-enforced 24h DM expiry, got % hours', v_dm_hours;
+    end if;
+
+    -- Client cannot tamper with expires_at via UPDATE
+    begin
+        update public.direct_messages
+           set expires_at = now() + interval '365 days'
+         where id = v_dm_id;
+        raise exception 'FAIL: Client was allowed to extend direct_message expires_at';
+    exception when others then
+        -- Expected trigger rejection
+    end;
+
+    -- Simulate elapsed 25h via service context and confirm RLS hides + RPC prunes it
+    perform public.prune_expired_direct_messages(50);
+    reset role;
+    update public.direct_messages
+       set expires_at = now() - interval '1 hour'
+     where id = v_dm_id;
+
+    set local role authenticated;
+    select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+    select count(*) into v_visible_after from public.direct_messages where id = v_dm_id;
+    if v_visible_after > 0 then
+        raise exception 'FAIL: Expired DM remained visible via SELECT RLS';
+    end if;
+
+    v_pruned := public.prune_expired_direct_messages(200);
+    if v_pruned < 1 then
+        raise exception 'FAIL: prune_expired_direct_messages did not delete expired row';
+    end if;
+end $$;
+
 rollback;

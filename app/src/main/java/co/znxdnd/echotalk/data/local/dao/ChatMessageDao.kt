@@ -14,23 +14,65 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface ChatMessageDao {
 
-    @Query("SELECT * FROM chat_messages WHERE conversationId = :conversationId ORDER BY timestampMillis ASC")
-    fun getMessagesForConversationFlow(conversationId: String): Flow<List<LocalChatMessageEntity>>
+    @Query(
+        "SELECT * FROM chat_messages " +
+            "WHERE ownerAccountId = :ownerAccountId AND conversationId = :conversationId " +
+            "AND (expiresAtMillis <= 0 OR expiresAtMillis > :nowMs) " +
+            "ORDER BY timestampMillis ASC"
+    )
+    fun getMessagesForConversationFlow(
+        ownerAccountId: String,
+        conversationId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Flow<List<LocalChatMessageEntity>>
 
-    @Query("SELECT * FROM chat_messages WHERE conversationId = :conversationId ORDER BY timestampMillis ASC")
-    suspend fun getMessagesForConversation(conversationId: String): List<LocalChatMessageEntity>
+    @Query(
+        "SELECT * FROM chat_messages " +
+            "WHERE ownerAccountId = :ownerAccountId AND conversationId = :conversationId " +
+            "AND (expiresAtMillis <= 0 OR expiresAtMillis > :nowMs) " +
+            "ORDER BY timestampMillis ASC"
+    )
+    suspend fun getMessagesForConversation(
+        ownerAccountId: String,
+        conversationId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<LocalChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages ORDER BY timestampMillis ASC")
-    fun getAllMessagesFlow(): Flow<List<LocalChatMessageEntity>>
+    @Query(
+        "SELECT * FROM chat_messages " +
+            "WHERE ownerAccountId = :ownerAccountId " +
+            "AND (expiresAtMillis <= 0 OR expiresAtMillis > :nowMs) " +
+            "ORDER BY timestampMillis ASC"
+    )
+    fun getAllMessagesForOwnerFlow(
+        ownerAccountId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Flow<List<LocalChatMessageEntity>>
 
-    @Query("SELECT * FROM chat_messages ORDER BY timestampMillis ASC")
-    suspend fun getAllMessages(): List<LocalChatMessageEntity>
+    @Query(
+        "SELECT * FROM chat_messages " +
+            "WHERE ownerAccountId = :ownerAccountId " +
+            "AND (expiresAtMillis <= 0 OR expiresAtMillis > :nowMs) " +
+            "ORDER BY timestampMillis ASC"
+    )
+    suspend fun getAllMessagesForOwner(
+        ownerAccountId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<LocalChatMessageEntity>
 
-    @Query("SELECT * FROM chat_messages WHERE id = :id LIMIT 1")
-    suspend fun getMessageById(id: String): LocalChatMessageEntity?
+    @Query("SELECT * FROM chat_messages WHERE id = :id AND ownerAccountId = :ownerAccountId LIMIT 1")
+    suspend fun getMessageByIdForOwner(id: String, ownerAccountId: String): LocalChatMessageEntity?
 
-    @Query("SELECT COUNT(*) FROM chat_messages WHERE conversationId = :conversationId")
-    suspend fun getMessageCount(conversationId: String): Int
+    @Query(
+        "SELECT COUNT(*) FROM chat_messages " +
+            "WHERE ownerAccountId = :ownerAccountId AND conversationId = :conversationId " +
+            "AND (expiresAtMillis <= 0 OR expiresAtMillis > :nowMs)"
+    )
+    suspend fun getMessageCountForOwner(
+        ownerAccountId: String,
+        conversationId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessage(message: LocalChatMessageEntity)
@@ -38,18 +80,33 @@ interface ChatMessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMessages(messages: List<LocalChatMessageEntity>)
 
-    @Query("UPDATE chat_messages SET status = :status WHERE id = :messageId")
-    suspend fun updateMessageStatus(messageId: String, status: String)
+    @Query("UPDATE chat_messages SET status = :status WHERE id = :messageId AND ownerAccountId = :ownerAccountId")
+    suspend fun updateMessageStatusForOwner(messageId: String, ownerAccountId: String, status: String)
 
-    @Query("UPDATE chat_messages SET viewed = 1 WHERE id = :messageId")
-    suspend fun markViewOnceBurned(messageId: String)
+    @Query("UPDATE chat_messages SET viewed = 1 WHERE id = :messageId AND ownerAccountId = :ownerAccountId")
+    suspend fun markViewOnceBurnedForOwner(messageId: String, ownerAccountId: String)
 
-    @Query("DELETE FROM chat_messages WHERE id = :messageId")
-    suspend fun deleteMessageById(messageId: String)
+    @Query("DELETE FROM chat_messages WHERE id = :messageId AND ownerAccountId = :ownerAccountId")
+    suspend fun deleteMessageByIdForOwner(messageId: String, ownerAccountId: String)
 
-    @Query("DELETE FROM chat_messages WHERE conversationId = :conversationId")
-    suspend fun deleteConversation(conversationId: String)
+    @Query("DELETE FROM chat_messages WHERE ownerAccountId = :ownerAccountId AND conversationId = :conversationId")
+    suspend fun deleteConversationForOwner(ownerAccountId: String, conversationId: String)
 
-    @Query("DELETE FROM chat_messages")
-    suspend fun clearAllMessages()
+    @Query("DELETE FROM chat_messages WHERE ownerAccountId = :ownerAccountId")
+    suspend fun clearAllMessagesForOwner(ownerAccountId: String)
+
+    @Query("DELETE FROM chat_messages WHERE expiresAtMillis > 0 AND expiresAtMillis <= :nowMs")
+    suspend fun pruneExpiredMessages(nowMs: Long = System.currentTimeMillis()): Int
+
+    @Query("DELETE FROM chat_messages WHERE ownerAccountId = :ownerAccountId AND expiresAtMillis > 0 AND expiresAtMillis <= :nowMs")
+    suspend fun pruneExpiredMessagesForOwner(
+        ownerAccountId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Int
+
+    @Query("SELECT COUNT(*) FROM chat_messages")
+    suspend fun countAllRaw(): Int
+
+    @Query("SELECT COUNT(*) FROM chat_messages WHERE ownerAccountId = :ownerAccountId")
+    suspend fun countAllForOwnerRaw(ownerAccountId: String): Int
 }

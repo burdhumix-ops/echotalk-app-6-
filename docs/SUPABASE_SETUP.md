@@ -21,15 +21,17 @@ This guide walks you step by step through connecting EchoTalks to a **100% free*
 2. Click **New query**.
 3. Open `supabase/migrations/0001_initial_schema.sql` from this repository, copy the entire file, paste it into the SQL Editor, and click **Run**.
 4. Then open `supabase/migrations/0002_admin_role_security.sql`, copy the entire file, paste it into a **New query** in the SQL Editor, and click **Run**. This locks down `profiles.role` against client `INSERT`/`UPSERT`/`UPDATE` escalation and installs the server-only `server_set_profile_role` function.
-5. Finally, open `supabase/migrations/0003_voice_video_calls.sql`, copy the entire file, paste it into a **New query** in the SQL Editor, and click **Run**. This creates `public.call_sessions`, adds `user_preferences.allow_incoming_calls`, enables Realtime on `call_sessions`, and installs `create_call_invitation`.
-6. Verify all migrations finish with no errors. This creates:
+5. Next, open `supabase/migrations/0003_voice_video_calls.sql`, copy the entire file, paste it into a **New query** in the SQL Editor, and click **Run**. This creates `public.call_sessions`, adds `user_preferences.allow_incoming_calls`, enables Realtime on `call_sessions`, and installs `create_call_invitation`.
+6. Open `supabase/migrations/0004_sync_updates_and_arcade.sql`, copy the entire file, paste it into a **New query** in the SQL Editor, and click **Run**. This adds Chess tournament slate persistence columns (`current_fen`, `move_history`, `white_time_ms`, `black_time_ms`, and last-move coordinates) to `arcade_sessions` and ensures Realtime/index coverage.
+7. Next, run `supabase/migrations/0005_security_and_performance_hardening.sql`, `0006_dm_server_expiration.sql`, `0007_fcm_rate_limits_and_cleanup.sql`, and `0008_username_login_and_reactivation.sql` in order in **New query** windows. Together these harden column updates, add DM expiration, rate limits, unique case-insensitive `lower(username)` index (when no duplicates exist), and server-side reactivation/deletion helpers.
+8. Verify all migrations finish with no errors. This creates:
    - Tables (`profiles`, `user_blocks`, `profile_likes`, `friendships`, `rooms`, `room_kicks`, `room_messages`, `direct_conversations`, `conversation_participants`, `direct_messages`, `user_preferences`, `device_tokens`, `arcade_sessions`, `call_sessions`)
    - Row-Level Security (**Zero-Trust RLS**) and column-level role protections on every table
    - RPC helpers (`get_or_create_direct_conversation`, `prune_expired_room_messages`, `cleanup_room_messages`, `admin_set_profile_verification`, `create_call_invitation`)
    - Realtime publication for `room_messages`, `direct_messages`, and `call_sessions`
    - Public `profile-images` storage bucket capped at **1 MB** per upload (`image/jpeg`, `image/png`, `image/webp`)
-7. To promote your own account to `owner` or `admin` safely on the server, sign into the app once to create your `auth.users` / `profiles` row, then run `supabase/scripts/promote_user_role.sql` in the **Supabase Dashboard SQL Editor** with your email.
-8. *(Optional)* Run `supabase/tests/rls_security_test.sql` in the SQL Editor (or via `supabase db test`) to verify RLS isolation and role-escalation protection pass.
+8. To promote your own account to `owner` or `admin` safely on the server, sign into the app once to create your `auth.users` / `profiles` row, then run `supabase/scripts/promote_user_role.sql` in the **Supabase Dashboard SQL Editor** with your email.
+9. *(Optional)* Run `supabase/tests/rls_security_test.sql` in the SQL Editor (or via `supabase db test`) to verify RLS isolation and role-escalation protection pass.
 
 ---
 
@@ -76,10 +78,13 @@ EchoTalks uses **LiveKit Cloud Build ($0/month Free Plan)** for real-time 1-to-1
    supabase secrets set FCM_SERVICE_ACCOUNT_JSON="$(cat path/to/firebase-service-account.json)"
    supabase secrets set LIVEKIT_URL="wss://YOUR-PROJECT.livekit.cloud" LIVEKIT_API_KEY="YOUR_KEY" LIVEKIT_API_SECRET="YOUR_SECRET"
    ```
-5. Deploy both Edge Functions:
+5. Deploy the Edge Functions:
    ```bash
    supabase functions deploy send-push-notification
    supabase functions deploy livekit-token
+   supabase functions deploy login-with-username
+   supabase functions deploy request-password-reset
+   supabase functions deploy delete-account
    ```
 
 ---

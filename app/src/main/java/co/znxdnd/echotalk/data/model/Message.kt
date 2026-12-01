@@ -8,7 +8,13 @@ data class GameChallengeData(
     val gameTitle: String = "",
     val challenger: String = "",
     val opponent: String = "",
-    val status: String = "pending" // pending, accepted, declined
+    val status: String = "pending", // pending, accepted, declined, expired
+    val challengeId: String = "",
+    val challengeCode: String = "",
+    val timeControlLabel: String = "5+0 Blitz",
+    val preferredColor: String = "random",
+    val expiresAtMs: Long = 0L,
+    val kind: String = "friend"
 )
 
 @IgnoreExtraProperties
@@ -36,5 +42,7 @@ data class ChatMessage(
     val replyToId: String? = null,
     val replyToSender: String? = null,
     val replyToText: String? = null,
-    val userReactions: Map<String, List<String>> = emptyMap()
+    val userReactions: Map<String, List<String>> = emptyMap(),
+    val timestampMillis: Long = 0L,
+    val expiresAtMillis: Long = 0L
 )

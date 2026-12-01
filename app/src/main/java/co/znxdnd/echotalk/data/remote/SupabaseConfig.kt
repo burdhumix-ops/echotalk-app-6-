@@ -9,19 +9,25 @@ import co.znxdnd.echotalk.BuildConfig
  */
 object SupabaseConfig {
 
+    private const val PUBLIC_SUPABASE_URL = "https://tifdmhqhoeiqcbqjcchu.supabase.co"
+
     val url: String
-        get() = try {
-            BuildConfig.SUPABASE_URL.trim().trimEnd('/')
-        } catch (_: Throwable) {
-            ""
-        }
+        get() = readBuildConfigField("SUPABASE_URL")
+            .ifBlank { PUBLIC_SUPABASE_URL }
+            .trim()
+            .trimEnd('/')
 
     val publishableKey: String
-        get() = try {
-            BuildConfig.SUPABASE_PUBLISHABLE_KEY.trim()
+        get() = readBuildConfigField("SUPABASE_PUBLISHABLE_KEY").trim()
+
+    private fun readBuildConfigField(fieldName: String): String {
+        return try {
+            val field = BuildConfig::class.java.getField(fieldName)
+            (field.get(null) as? String).orEmpty()
         } catch (_: Throwable) {
             ""
         }
+    }
 
     val isConfigured: Boolean
         get() = isValidConfig(url, publishableKey)
@@ -45,6 +51,9 @@ object SupabaseConfig {
     const val STORAGE_BUCKET_PROFILE_IMAGES = "profile-images"
     const val EDGE_FN_SEND_PUSH = "send-push-notification"
     const val EDGE_FN_LIVEKIT_TOKEN = "livekit-token"
+    const val EDGE_FN_LOGIN_WITH_USERNAME = "login-with-username"
+    const val EDGE_FN_REQUEST_PASSWORD_RESET = "request-password-reset"
+    const val EDGE_FN_DELETE_ACCOUNT = "delete-account"
     const val DM_PAGE_SIZE = 30
     const val ROOM_PAGE_SIZE = 50
     const val PRESENCE_HEARTBEAT_MIN_INTERVAL_MS = 25_000L

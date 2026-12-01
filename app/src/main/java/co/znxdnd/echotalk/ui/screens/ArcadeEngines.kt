@@ -1,7 +1,5 @@
 package co.znxdnd.echotalk.ui.screens
 
-import co.znxdnd.echotalk.data.model.ArcadeGameState
-import co.znxdnd.echotalk.di.DatabaseModule
 import kotlin.math.abs
 import kotlin.math.max
 

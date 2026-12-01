@@ -2,7 +2,6 @@ package co.znxdnd.echotalk.data.storage
 
 import android.content.Context
 import android.util.Log
-import co.znxdnd.echotalk.data.local.AppRoomDatabase
 import co.znxdnd.echotalk.data.local.OfflineQueueManager
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.data.repository.AppTheme
@@ -57,7 +56,12 @@ class GoogleDriveVaultService private constructor(
         _syncStatusMessage.value = "Preparing private backup for appDataFolder..."
 
         try {
+            val nowMs = System.currentTimeMillis()
             val dms = repository.dms.value
+                .mapValues { (_, msgs) ->
+                    msgs.filter { it.expiresAtMillis <= 0L || it.expiresAtMillis > nowMs }
+                }
+                .filterValues { it.isNotEmpty() }
             val currentTheme = repository.theme.value
             val currentUser = repository.currentUser.value
 
@@ -71,14 +75,14 @@ class GoogleDriveVaultService private constructor(
 
             val payload = DriveBackupPayload(
                 backupVersion = 1,
-                timestamp = System.currentTimeMillis(),
+                timestamp = nowMs,
                 lastUpdatedIso = prefs.lastUpdatedIso,
                 userPreferences = prefs,
                 chatHistory = dms,
                 offlineQueue = emptyList(),
-                gameAchievements = mapOf("chess_wins" to 14, "mafia_wins" to 8),
+                gameAchievements = emptyMap(),
                 secondaryPhotos = currentUser.photos.drop(1),
-                driveFileId = "drive-vault-${System.currentTimeMillis()}"
+                driveFileId = "drive-vault-$nowMs"
             )
 
             _lastBackupPayload.value = payload
@@ -113,23 +117,34 @@ class GoogleDriveVaultService private constructor(
                     )
                 }
 
-                // 1. Gather local snapshot
+                // 1. Gather local snapshot (filtering expired DMs and scoping queue to active owner)
+                val nowMs = System.currentTimeMillis()
                 val localDms = repository.dms.value
+                    .mapValues { (_, msgs) ->
+                        msgs.filter { it.expiresAtMillis <= 0L || it.expiresAtMillis > nowMs }
+                    }
+                    .filterValues { it.isNotEmpty() }
                 val localMessages = localDms.values.flatten()
                 val localPrefs = UserPreferencesBackup(
                     themeId = repository.theme.value.id,
                     lastUpdatedIso = UserPreferencesBackup.getCurrentIsoTimestamp()
                 )
 
-                // Retrieve unsent pending messages from OfflineQueueManager
+                // Retrieve unsent pending messages strictly for active canonical owner
                 val offlineManager = OfflineQueueManager.getInstance(context)
-                val pendingList = AppRoomDatabase.getInstance(context).pendingQueueDao().getAllPendingList()
+                val ownerId = repository.resolveCanonicalAccountId()
+                val pendingList = if (!ownerId.isNullOrBlank()) {
+                    offlineManager.getPendingTasksForOwner(ownerId)
+                } else {
+                    emptyList()
+                }
                 val pendingMessages = pendingList.map {
                     ChatMessage(
                         id = it.id,
                         sender = it.senderName,
                         text = it.text,
-                        status = "sent"
+                        status = "sent",
+                        timestampMillis = it.timestamp
                     )
                 }
 
@@ -141,7 +156,11 @@ class GoogleDriveVaultService private constructor(
                 )
 
                 // 2. Execute Conflict Resolution Engine
-                val mergeResult = ConflictResolutionEngine.resolveDataConflict(localSnapshot, drivePayload)
+                val mergeResult = ConflictResolutionEngine.resolveDataConflict(
+                    localData = localSnapshot,
+                    driveData = drivePayload,
+                    nowMillis = nowMs
+                )
 
                 // 3. Apply merged results to repository
                 repository.setDMsDirect(mergeResult.mergedChatHistory)

@@ -325,7 +325,7 @@ object ResilienceGuardian {
                 resetSchemaCircuitBreaker()
                 if (SupabaseConfig.isConfigured && socialRepo.currentUid() != null) {
                     val s = repository.settings.value
-                    socialRepo.ensureRealtimePresenceConnected(
+                    socialRepo.reconnectActiveChannels(
                         ghostMode = s.ghostMode,
                         showOnlineStatus = s.onlineStatus
                     )
@@ -372,6 +372,34 @@ object ResilienceGuardian {
             autoHealedCount = current.autoHealedCount + 1,
             lastUpdatedMs = System.currentTimeMillis()
         )
+    }
+
+    fun getLastCrashSummary(context: Context): String? {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_LAST_CRASH_MSG, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun clearLastCrashSummary(context: Context) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().remove(KEY_LAST_CRASH_MSG).putBoolean(KEY_UNCLEAN_EXIT, false).apply()
+    }
+
+    fun buildDiagnosticSummary(context: Context): String {
+        val appCtx = context.applicationContext
+        val runtime = Runtime.getRuntime()
+        val usedMb = ((runtime.totalMemory() - runtime.freeMemory()) / (1024L * 1024L)).coerceAtLeast(0L)
+        val maxMb = (runtime.maxMemory() / (1024L * 1024L)).coerceAtLeast(1L)
+        val statusSnapshot = _status.value
+        val lastCrash = getLastCrashSummary(appCtx) ?: "None recorded"
+        return buildString {
+            appendLine("EchoTalks Diagnostics")
+            appendLine("App: ${co.znxdnd.echotalk.BuildConfig.VERSION_NAME} (${co.znxdnd.echotalk.BuildConfig.VERSION_CODE})")
+            appendLine("Android API: ${android.os.Build.VERSION.SDK_INT} (${android.os.Build.MODEL})")
+            appendLine("Heap: ${usedMb}MB / ${maxMb}MB")
+            appendLine("Backend State: ${statusSnapshot.schemaState} (AutoHealed: ${statusSnapshot.autoHealedCount})")
+            appendLine("Last Heal: ${statusSnapshot.lastHealAction ?: "None"}")
+            appendLine("Last Crash: $lastCrash")
+        }.trim()
     }
 
     fun resetForTesting() {
