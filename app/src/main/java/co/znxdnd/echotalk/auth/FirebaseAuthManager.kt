@@ -144,7 +144,20 @@ class FirebaseAuthManager private constructor(private val context: Context) {
      * Resolves the Web Client ID for Google Sign-In.
      */
     fun getServerClientId(): String {
-        return context.getString(R.string.default_web_client_id)
+        // Google Services generates this resource only when a configured OAuth client is
+        // present in google-services.json. Resolve it dynamically so CI builds that
+        // intentionally omit Firebase credentials still compile, while sign-in reports
+        // a clear configuration error at runtime.
+        val resourceId = context.resources.getIdentifier(
+            "default_web_client_id",
+            "string",
+            context.packageName
+        )
+        if (resourceId == 0) {
+            throw IllegalStateException("Google Sign-In is not configured: add the Web OAuth client ID through google-services.json.")
+        }
+        return context.getString(resourceId).takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Google Sign-In Web OAuth client ID is empty.")
     }
 
     fun resolveActiveUserId(): String? {
