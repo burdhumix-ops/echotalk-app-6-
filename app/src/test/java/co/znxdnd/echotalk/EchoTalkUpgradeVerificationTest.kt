@@ -185,6 +185,7 @@ class EchoTalkUpgradeVerificationTest {
     @Test
     fun `vip dialog exposes no hardcoded passcode bypass hint and member cannot bypass server role gate`() {
         val repo = EchoTalkRepository.getInstance()
+        repo.loadDemoFixturesForTesting("test-vip-member")
         repo.lockRoleGateway()
         repo.setActiveRoom(null)
 
@@ -200,9 +201,14 @@ class EchoTalkUpgradeVerificationTest {
         composeRule.onNodeWithText("Special 2-Day Lounge").performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText("VIP Lounge Passcode").assertIsDisplayed()
+        composeRule.onNodeWithText("VIP Lounge Access").assertIsDisplayed()
         composeRule.onAllNodesWithText("7777", substring = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("9999", substring = true).assertCountEquals(0)
+
+        composeRule.onNodeWithTag("vip_verify_access_button").performClick()
+        composeRule.waitForIdle()
+        assertFalse(repo.isAdminOrOwnerUnlocked())
+        repo.clearSessionOnLogout()
     }
 
     @Test

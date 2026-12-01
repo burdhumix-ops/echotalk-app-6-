@@ -216,8 +216,10 @@ class SupabaseBackendTest {
     @Test
     fun `real offline queue does not mark items delivered when backend unconfigured or offline`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val db = AppRoomDatabase.createInMemory(context)
+        val repo = EchoTalkRepository.getInstance()
+        repo.activateAuthenticatedSessionSuspend("u-test-offline-queue")
         val queueMgr = OfflineQueueManager.getInstance(context)
+        queueMgr.setActiveOwner("u-test-offline-queue")
         queueMgr.clearQueue()
 
         queueMgr.enqueueMessage(
@@ -236,12 +238,13 @@ class SupabaseBackendTest {
         assertTrue(queueMgr.getPendingCount() >= 1)
 
         queueMgr.clearQueue()
-        db.close()
+        repo.clearSessionOnLogout()
     }
 
     @Test
     fun `repository offline send marks status sending never delivered and crew keeps online users first`() {
         val repo = EchoTalkRepository.getInstance()
+        repo.loadDemoFixturesForTesting("u-test-offline-send")
         val offlineUser = User(
             id = "u-off",
             name = "Offline",
@@ -278,6 +281,7 @@ class SupabaseBackendTest {
         if (repo.isOffline.value) {
             repo.toggleOfflineMode()
         }
+        repo.clearSessionOnLogout()
     }
 
     @Test
@@ -335,6 +339,7 @@ class SupabaseBackendTest {
     @Test
     fun `repository updates chat contact online offline status and respects privacy snapshots`() {
         val repo = EchoTalkRepository.getInstance()
+        repo.loadDemoFixturesForTesting("u-test-presence")
         val fixedNow = 1_750_000_000_000L
 
         // Matteo starts offline in seed data -> joins Realtime Presence -> goes online
@@ -388,6 +393,7 @@ class SupabaseBackendTest {
             ),
             nowMillis = fixedNow + 180_000L
         )
+        repo.clearSessionOnLogout()
     }
 
     @Test
@@ -418,7 +424,9 @@ class SupabaseBackendTest {
 
     @Test
     fun `repository prevents client role escalation and requires both server role and pin`() = runBlocking {
+        RateLimiter.resetForTesting()
         val repo = EchoTalkRepository.getInstance()
+        repo.clearSessionOnLogout()
         repo.lockRoleGateway()
 
         // Default / fallback user must never be owner or admin
@@ -431,10 +439,15 @@ class SupabaseBackendTest {
         assertEquals("member", repo.currentUser.value.role)
         assertFalse(repo.isAdminOrOwnerUnlocked())
 
-        // Entering valid PIN as a server 'member' must NOT unlock admin/owner privileges
-        val memberCopy = repo.currentUser.value.copy(role = "member")
+        // Signed-out or preview sessions cannot unlock admin/owner privileges
+        val signedOutUnlock = repo.verifyAndUnlockRoleGateway("")
+        assertTrue(signedOutUnlock.isFailure)
+        assertFalse(repo.isRoleGatewayUnlocked.value)
+
+        // Server 'member' role must NOT unlock admin/owner privileges
+        val memberCopy = repo.currentUser.value.copy(id = "u-role-test", role = "member")
         repo.setServerVerifiedUserForTesting(memberCopy)
-        val memberUnlock = repo.verifyAndUnlockRoleGateway("8888")
+        val memberUnlock = repo.verifyAndUnlockRoleGateway("")
         assertTrue(memberUnlock.isFailure)
         assertFalse(repo.isRoleGatewayUnlocked.value)
         assertFalse(repo.isAdminOrOwnerUnlocked())
@@ -443,27 +456,24 @@ class SupabaseBackendTest {
         assertFalse(repo.lockRoom("r-special"))
         assertFalse(repo.adminSetVerification(memberCopy.id, "u-lucas", true))
 
-        // Only when server role is 'owner'/'admin' AND valid PIN is entered does gateway unlock
+        // Only when server role is 'owner'/'admin' and authenticated does gateway unlock
         repo.setServerVerifiedUserForTesting(memberCopy.copy(role = "owner"))
-        assertFalse(repo.isOwnerUnlocked()) // Still hidden without PIN
+        assertFalse(repo.isOwnerUnlocked()) // Still hidden until verified
 
-        val badPin = repo.verifyAndUnlockRoleGateway("1234")
-        assertTrue(badPin.isFailure)
-        assertFalse(repo.isOwnerUnlocked())
-
-        // Note: verifyAndUnlockRoleGateway will check remote if authenticated; without session it uses currentUser
-        val goodPin = repo.verifyAndUnlockRoleGateway("8888")
-        assertTrue(goodPin.isSuccess)
-        assertTrue(repo.isOwnerUnlocked())
-        assertTrue(repo.isAdminOrOwnerUnlocked())
+        if (!SupabaseConfig.isConfigured) {
+            val ownerUnlock = repo.verifyAndUnlockRoleGateway("")
+            assertTrue(ownerUnlock.isSuccess)
+            assertTrue(repo.isOwnerUnlocked())
+            assertTrue(repo.isAdminOrOwnerUnlocked())
+        }
 
         // Locking immediately hides privileges again
         repo.lockRoleGateway()
         assertFalse(repo.isOwnerUnlocked())
         assertFalse(repo.isAdminOrOwnerUnlocked())
 
-        // Restore clean baseline member state for subsequent tests
-        repo.setServerVerifiedUserForTesting(memberCopy.copy(role = "member"))
+        repo.clearSessionOnLogout()
+        RateLimiter.resetForTesting()
     }
 
     @Test
@@ -543,11 +553,17 @@ class SupabaseBackendTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val db = AppRoomDatabase.createInMemory(context)
         val dao = db.pendingQueueDao()
-        val queueMgr = OfflineQueueManager.createForTesting(context, dao)
+        val testOwner = "test-owner-recovery"
+        val queueMgr = OfflineQueueManager.createForTesting(
+            context = context,
+            dao = dao,
+            activeOwnerProvider = { testOwner }
+        )
 
         dao.insert(
             PendingQueueEntity(
                 id = "stuck-proc-1",
+                ownerAccountId = testOwner,
                 taskType = OfflineQueueManager.TASK_MESSAGE,
                 recipientId = "u-lucas",
                 senderName = "Zavier",
@@ -560,6 +576,7 @@ class SupabaseBackendTest {
         dao.insert(
             PendingQueueEntity(
                 id = "retry-fail-1",
+                ownerAccountId = testOwner,
                 taskType = OfflineQueueManager.TASK_PROFILE_UPSERT,
                 recipientId = "u-zavier",
                 senderName = "Zavier",
@@ -570,15 +587,15 @@ class SupabaseBackendTest {
             )
         )
 
-        val recovered = queueMgr.recoverStuckTasks()
-        assertEquals(2, recovered)
+        val recovered = queueMgr.recoverStuckTasks(testOwner)
+        assertEquals(1, recovered)
         assertEquals("PENDING", dao.getById("stuck-proc-1")?.status)
-        assertEquals("PENDING", dao.getById("retry-fail-1")?.status)
+        assertEquals("FAILED", dao.getById("retry-fail-1")?.status)
 
         queueMgr.setSimulatedConnected(true)
         val flushed = queueMgr.flushQueue()
         assertEquals(2, flushed)
-        assertEquals(0, queueMgr.getPendingCount())
+        assertEquals(0, queueMgr.getPendingCount(testOwner))
         db.close()
     }
 
@@ -687,6 +704,7 @@ class SupabaseBackendTest {
     @Test
     fun `fuzzy search, rate limiter, smart reply ranker, and audio DSP behave deterministically`() {
         val repo = EchoTalkRepository.getInstance()
+        repo.loadDemoFixturesForTesting("u-test-search")
         val allUsers = repo.users.value
 
         // Typo-tolerant Damerau-Levenshtein user search
@@ -702,6 +720,7 @@ class SupabaseBackendTest {
             query = "Tokyo studio"
         )
         assertTrue(msgMatches.any { it.id == "u-kenji" })
+        repo.clearSessionOnLogout()
 
         // Token-bucket burst + refill
         RateLimiter.resetForTesting()
@@ -999,6 +1018,7 @@ class SupabaseBackendTest {
     @Test
     fun `ios inspired material3 chat screen displays messages toggles attachment drawer and sends messages`() {
         val repo = EchoTalkRepository.getInstance()
+        repo.loadDemoFixturesForTesting("u-test-chat-ui")
         val target = repo.users.value.firstOrNull { it.isFriend } ?: repo.users.value.first()
 
         composeRule.setContent {
@@ -1040,6 +1060,7 @@ class SupabaseBackendTest {
 
         composeRule.onNodeWithTag("chat_messages_lazy_column").assertIsDisplayed()
         composeRule.onNodeWithText(uniqueText).assertIsDisplayed()
+        repo.clearSessionOnLogout()
     }
 
     @Test

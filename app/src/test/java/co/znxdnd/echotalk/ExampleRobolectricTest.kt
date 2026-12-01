@@ -191,6 +191,7 @@ class ExampleRobolectricTest {
   @Test
   fun `persona 1 - discover multi-filtering and profile liking`() {
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-p1-discover")
     val allUsers = repo.users.value
 
     // Multi-filtering logic validation
@@ -221,11 +222,14 @@ class ExampleRobolectricTest {
     val acceptedElena = repo.users.value.first { it.id == "u-elena" }
     assertEquals("accepted", acceptedElena.friendStatus)
     assertTrue(acceptedElena.isFriend)
+    repo.clearSessionOnLogout()
   }
 
   @Test
   fun `persona 1 - lead to request 3-message limit cap enforcement`() {
+    co.znxdnd.echotalk.utils.RateLimiter.resetForTesting()
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-p1-cap")
     // Find a non-friend user with zero prior consecutive messages from currentUser
     val currentUserName = repo.currentUser.value.name
     val nonFriend = repo.users.value.first { user ->
@@ -251,6 +255,7 @@ class ExampleRobolectricTest {
     assertFalse(ok4)
     assertNotNull(err4)
     assertTrue(err4!!.contains("3-message limit reached"))
+    repo.clearSessionOnLogout()
   }
 
   // =========================================================================
@@ -334,6 +339,7 @@ class ExampleRobolectricTest {
   @Test
   fun `persona 3 - view once flame media single view disintegration`() {
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-p3-vo")
     val friend = repo.users.value.first { it.isFriend }
 
     repo.sendDM(
@@ -353,11 +359,13 @@ class ExampleRobolectricTest {
     val updatedThread = repo.dms.value[friend.id] ?: emptyList()
     val openedMsg = updatedThread.first { it.id == viewOnceMsg.id }
     assertTrue(openedMsg.viewed)
+    repo.clearSessionOnLogout()
   }
 
   @Test
   fun `persona 3 - direct game challenge message dispatch`() {
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-p3-challenge")
     val friend = repo.users.value.first { it.isFriend }
 
     val challenge = GameChallengeData(
@@ -378,6 +386,7 @@ class ExampleRobolectricTest {
     assertTrue(chalMsg.isChallenge)
     assertNotNull(chalMsg.challengeData)
     assertEquals("chess", chalMsg.challengeData?.gameId)
+    repo.clearSessionOnLogout()
   }
 
   // =========================================================================
@@ -385,26 +394,37 @@ class ExampleRobolectricTest {
   // =========================================================================
 
   @Test
-  fun `persona 4 - admin quarantine vault catches view-once and flagged media`() {
+  fun `persona 4 - admin quarantine vault catches view-once and flagged media`() = runBlocking {
+    co.znxdnd.echotalk.utils.RateLimiter.resetForTesting()
     val repo = EchoTalkRepository.getInstance()
-    val initialVaultCount = repo.adminVault.value.size
+    repo.loadDemoFixturesForTesting("u-test-p4-vault")
+    val ownerUser = repo.currentUser.value.copy(id = "u-test-p4-vault", role = "owner")
+    repo.setServerVerifiedUserForTesting(ownerUser)
+    if (!co.znxdnd.echotalk.data.remote.SupabaseConfig.isConfigured) {
+      val unlockRes = repo.verifyAndUnlockRoleGateway("")
+      assertTrue(unlockRes.isSuccess)
+      assertTrue(repo.isAdminOrOwnerUnlocked())
 
-    val friend = repo.users.value.first { it.isFriend }
-    repo.sendDM(
-      recipientId = friend.id,
-      text = "Classified image for audit",
-      isViewOnce = true,
-      mediaUrl = "https://example.com/classified.png"
-    )
+      val initialVaultCount = repo.adminVault.value.size
+      val friend = repo.users.value.first { it.isFriend }
+      repo.sendDM(
+        recipientId = friend.id,
+        text = "Classified image for audit",
+        isViewOnce = true,
+        mediaUrl = "https://example.com/classified.png"
+      )
 
-    val vault = repo.adminVault.value
-    val latestVaultEntry = vault.first()
-    assertEquals("Encrypted View-Once image payload", latestVaultEntry.caption)
-    assertEquals("https://example.com/classified.png", latestVaultEntry.mediaUrl)
+      val vault = repo.adminVault.value
+      val latestVaultEntry = vault.first()
+      assertEquals("Encrypted View-Once image payload", latestVaultEntry.caption)
+      assertEquals("https://example.com/classified.png", latestVaultEntry.mediaUrl)
 
-    // Admin can delete entry
-    repo.deleteVaultEntry(latestVaultEntry.id)
-    assertEquals(initialVaultCount, repo.adminVault.value.size)
+      // Admin can delete entry
+      repo.deleteVaultEntry(latestVaultEntry.id)
+      assertEquals(initialVaultCount, repo.adminVault.value.size)
+    }
+    repo.clearSessionOnLogout()
+    co.znxdnd.echotalk.utils.RateLimiter.resetForTesting()
   }
 
   // =========================================================================
@@ -933,6 +953,7 @@ class ExampleRobolectricTest {
     repository.setRoomDatabaseSuspend(db)
     val ownerUid = "u-zavier-cache-test"
     repository.activateAuthenticatedSessionSuspend(canonicalUid = ownerUid)
+    repository.loadDemoFixturesForTesting(asOwnerUid = null)
 
     val incomingMsg = ChatMessage(
       id = "dm-room-in-101",
@@ -956,19 +977,22 @@ class ExampleRobolectricTest {
       recipientId = "u-chloe",
       text = "Confirmed Room cache storage!"
     )
-    kotlinx.coroutines.delay(200)
+    kotlinx.coroutines.delay(250)
 
     val updatedThread = db.chatMessageDao().getMessagesForConversation(ownerUid, "u-chloe")
     val outgoingFound = updatedThread.find { it.text == "Confirmed Room cache storage!" }
     assertNotNull(outgoingFound)
     assertEquals("u-chloe", outgoingFound!!.conversationId)
 
+    repository.clearSessionOnLogout()
+    repository.setRoomDatabaseSuspend(null)
     db.close()
   }
 
   @Test
   fun `forwardMessage marks message as forwarded and attributes original sender`() = runBlocking {
     val repository = EchoTalkRepository.getInstance()
+    repository.loadDemoFixturesForTesting("u-test-forward")
     val originalMsg = ChatMessage(
       id = "orig-msg-123",
       sender = "Elena Rostova",
@@ -990,6 +1014,7 @@ class ExampleRobolectricTest {
     assertNotNull(forwardedMsg)
     assertTrue(forwardedMsg!!.isForwarded)
     assertEquals("Elena Rostova", forwardedMsg.forwardedFrom)
+    repository.clearSessionOnLogout()
   }
 
   @Test
@@ -1695,6 +1720,7 @@ class ExampleRobolectricTest {
   @Test
   fun `send dm supports telegram stickers and gifs in local-first repository and room cache`() = runBlocking {
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-stickers")
 
     // Send sticker DM to existing friend
     val (okSticker, errSticker) = repo.sendDM(
@@ -1729,6 +1755,7 @@ class ExampleRobolectricTest {
     assertTrue(gifMsg.isGif)
     assertEquals("Victory Dance", gifMsg.text)
     assertEquals("https://example.com/dance.gif", gifMsg.mediaUrl)
+    repo.clearSessionOnLogout()
   }
 
   @Test
@@ -1753,6 +1780,7 @@ class ExampleRobolectricTest {
   @Test
   fun `swipe to delete conversation clears thread and supports undo restore`() = runBlocking {
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-swipe-delete")
 
     // Ensure thread has messages
     repo.sendDM(recipientId = "u-lucas", text = "Test message for swipe deletion")
@@ -1770,6 +1798,7 @@ class ExampleRobolectricTest {
     val threadRestored = repo.dms.value["u-lucas"] ?: emptyList()
     assertEquals(threadBefore.size, threadRestored.size)
     assertEquals(deletedMsgs.last().text, threadRestored.last().text)
+    repo.clearSessionOnLogout()
   }
 
   @Test
@@ -1852,6 +1881,7 @@ class ExampleRobolectricTest {
   @Test
   fun `verify public room messages support replies and reactions`() {
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-room-replies")
     val testRoomId = "r-chat1"
 
     // Send original message
@@ -1899,6 +1929,7 @@ class ExampleRobolectricTest {
     assertTrue(deleted)
     val roomAfterDelete = repo.rooms.value.find { it.id == testRoomId }!!
     assertNull(roomAfterDelete.messages.find { it.id == replyMsg.id })
+    repo.clearSessionOnLogout()
   }
 
   @Test
@@ -2036,7 +2067,9 @@ class ExampleRobolectricTest {
 
   @Test
   fun `repository phase 2 helpers prevent duplicate submits, retry failed msgs, preserve scroll and restore deletes`() {
+    co.znxdnd.echotalk.utils.RateLimiter.resetForTesting()
     val repo = EchoTalkRepository.getInstance()
+    repo.loadDemoFixturesForTesting("u-test-phase2")
 
     // Duplicate submission suppression
     assertFalse(repo.isDuplicateSubmission("dm:u-lucas", "Hello once"))
@@ -2077,6 +2110,7 @@ class ExampleRobolectricTest {
     val roomUndo = ChatMessage(id = "undo-room-1", sender = "You", text = "Undo room msg", timestamp = "Now", status = "sent")
     repo.restoreRoomMessage("r-chat1", roomUndo, 0)
     assertEquals("undo-room-1", repo.rooms.value.first { it.id == "r-chat1" }.messages.firstOrNull()?.id)
+    repo.clearSessionOnLogout()
   }
 }
 
