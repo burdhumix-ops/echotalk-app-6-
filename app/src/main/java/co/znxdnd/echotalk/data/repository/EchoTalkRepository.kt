@@ -28,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -689,7 +690,28 @@ class EchoTalkRepository private constructor() {
                 }
                 .filterValues { it.isNotEmpty() }
             if (resolveCanonicalAccountId() == ownerId) {
-                _dms.value = grouped
+                // Room hydration can finish after a new message has already been appended
+                // optimistically. Merge instead of replacing the whole map so that an
+                // in-flight send is never erased by a slower cache read.
+                _dms.update { inMemory ->
+                    val conversationIds = grouped.keys + inMemory.keys
+                    conversationIds.associateWith { conversationId ->
+                        val mergedById = linkedMapOf<String, ChatMessage>()
+                        grouped[conversationId].orEmpty().forEach { message ->
+                            if (message.expiresAtMillis <= 0L || message.expiresAtMillis > nowMs) {
+                                mergedById[message.id] = message
+                            }
+                        }
+                        // Prefer the current in-memory version when both sources contain
+                        // the same message, since it may include a newer optimistic status.
+                        inMemory[conversationId].orEmpty().forEach { message ->
+                            if (message.expiresAtMillis <= 0L || message.expiresAtMillis > nowMs) {
+                                mergedById[message.id] = message
+                            }
+                        }
+                        mergedById.values.toList()
+                    }.filterValues { it.isNotEmpty() }
+                }
             }
         } catch (e: Exception) {
             Log.w("EchoTalkRepository", "Error hydrating Room message cache for $ownerId: ${e.message}")
