@@ -61,6 +61,7 @@ object MotionConfiguration {
     ): MotionSpecSnapshot {
         val resolved = resolve(personalizationConfig, settings)
         EchoAnimations.reduceMotionGlobal = resolved.motionReduced
+        EchoAnimations.liteModeGlobal = resolved.batterySaver
         EchoAnimations.animationLevelGlobal = if (resolved.motionReduced) {
             AnimationLevel.OFF
         } else if (resolved.batterySaver) {

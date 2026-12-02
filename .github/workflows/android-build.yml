@@ -54,8 +54,111 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Configure and validate Android build secrets
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import json
+          import os
+          import sys
+
+          def clean(val: str) -> str:
+              return (val or "").strip().strip('"').strip("'").strip()
+
+          url = clean(os.environ.get("SUPABASE_URL", "")).rstrip("/")
+          key = clean(os.environ.get("SUPABASE_PUBLISHABLE_KEY", ""))
+          drive_key = clean(os.environ.get("GOOGLE_DRIVE_API_KEY", ""))
+
+          errors = []
+          if not url:
+              errors.append(
+                  "Missing required GitHub Actions secret SUPABASE_URL "
+                  "(expected https://tifdmhqhoeiqcbqjcchu.supabase.co)."
+              )
+          elif not url.startswith("https://") or url.upper().startswith("YOUR_") or "placeholder" in url.lower():
+              errors.append("Invalid GitHub Actions secret SUPABASE_URL: must be a valid https:// Supabase URL.")
+
+          if not key:
+              errors.append(
+                  "Missing required GitHub Actions secret SUPABASE_PUBLISHABLE_KEY "
+                  "(add the Supabase client publishable/anon key under Repository Settings -> Secrets and variables -> Actions)."
+              )
+          elif key.upper().startswith("YOUR_") or "placeholder" in key.lower() or len(key) < 20:
+              errors.append("Invalid GitHub Actions secret SUPABASE_PUBLISHABLE_KEY: looks like a placeholder or is too short.")
+          elif key.startswith("sb_secret_"):
+              errors.append("Security violation: SUPABASE_PUBLISHABLE_KEY must NEVER be an sb_secret_ key.")
+          elif key.count(".") == 2 and key.startswith("eyJ"):
+              try:
+                  payload_b64 = key.split(".")[1]
+                  payload_b64 += "=" * (-len(payload_b64) % 4)
+                  payload = json.loads(base64.urlsafe_b64decode(payload_b64.encode("utf-8")).decode("utf-8"))
+                  if str(payload.get("role", "")).lower() == "service_role":
+                      errors.append("Security violation: SUPABASE_PUBLISHABLE_KEY must NEVER contain a service_role key.")
+              except Exception:
+                  pass
+
+          if errors:
+              for err in errors:
+                  print(f"::error::{err}", file=sys.stderr)
+              sys.exit(1)
+
+          lines = [
+              f"SUPABASE_URL={url}",
+              f"SUPABASE_PUBLISHABLE_KEY={key}",
+          ]
+          if drive_key and not drive_key.upper().startswith("GOOGLE_DRIVE_API_KEY_DEFAULT"):
+              lines.append(f"GOOGLE_DRIVE_API_KEY={drive_key}")
+
+          with open(".env", "w", encoding="utf-8") as f:
+              f.write("\n".join(lines) + "\n")
+          os.chmod(".env", 0o600)
+          print("Configured untracked .env for Secrets Gradle Plugin (SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY validated).")
+          PY
+
       - name: Assemble debug APK
         run: ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify generated BuildConfig client configuration
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import re
+          import sys
+
+          bc_path = "app/build/generated/source/buildConfig/debug/co/znxdnd/echotalk/BuildConfig.java"
+          if not os.path.isfile(bc_path):
+              print(f"::error::Missing generated BuildConfig at {bc_path}", file=sys.stderr)
+              sys.exit(1)
+
+          with open(bc_path, "r", encoding="utf-8") as f:
+              content = f.read()
+
+          url_match = re.search(r'public static final String SUPABASE_URL = "([^"]*)";', content)
+          key_match = re.search(r'public static final String SUPABASE_PUBLISHABLE_KEY = "([^"]*)";', content)
+
+          if not url_match or not url_match.group(1).startswith("https://") or "placeholder" in url_match.group(1).lower():
+              print("::error::Generated BuildConfig.SUPABASE_URL is missing or invalid.", file=sys.stderr)
+              sys.exit(1)
+          if not key_match or len(key_match.group(1)) < 20 or key_match.group(1).upper().startswith("YOUR_") or "placeholder" in key_match.group(1).lower():
+              print("::error::Generated BuildConfig.SUPABASE_PUBLISHABLE_KEY is missing or placeholder.", file=sys.stderr)
+              sys.exit(1)
+
+          apks = glob.glob("app/build/outputs/apk/debug/*.apk")
+          if not apks:
+              print("::error::No debug APK produced in app/build/outputs/apk/debug/", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Verified non-empty BuildConfig.SUPABASE_URL and BuildConfig.SUPABASE_PUBLISHABLE_KEY in {len(apks)} APK build(s).")
+          PY
+
+      - name: Clean up untracked .env
+        if: always()
+        run: rm -f .env
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
@@ -90,5 +193,29 @@ jobs:
       - name: Ensure Gradle wrapper is executable
         run: chmod +x ./gradlew
 
+      - name: Configure optional test secrets when available
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os
+          def clean(val: str) -> str:
+              return (val or "").strip().strip('"').strip("'").strip()
+          url = clean(os.environ.get("SUPABASE_URL", "")).rstrip("/")
+          key = clean(os.environ.get("SUPABASE_PUBLISHABLE_KEY", ""))
+          if url.startswith("https://") and len(key) >= 20 and not key.startswith("sb_secret_"):
+              with open(".env", "w", encoding="utf-8") as f:
+                  f.write(f"SUPABASE_URL={url}\nSUPABASE_PUBLISHABLE_KEY={key}\n")
+              os.chmod(".env", 0o600)
+              print("Configured untracked .env for unit tests.")
+          else:
+              print("Running unit tests with .env.example defaults.")
+          PY
+
       - name: Run unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Clean up untracked .env
+        if: always()
+        run: rm -f .env

@@ -244,7 +244,9 @@ fun RoomsScreen(
                                 showAdminPanel = false
                                 showMembersDrawer = false
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Icon(Icons.Default.ArrowBack, contentDescription = "Back to Rooms", tint = MaterialTheme.colorScheme.onSurface)
                         }

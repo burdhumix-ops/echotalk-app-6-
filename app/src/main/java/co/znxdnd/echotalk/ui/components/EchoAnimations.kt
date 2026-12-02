@@ -30,6 +30,7 @@ object EchoAnimations {
 
     // Global toggle for accessibility (Reduce Motion) or Lite Performance Profile
     var reduceMotionGlobal: Boolean = false
+    var liteModeGlobal: Boolean = false
 
     // Controlled personalization animation level (Off / Subtle / Normal)
     var animationLevelGlobal: AnimationLevel = AnimationLevel.NORMAL
@@ -40,6 +41,7 @@ object EchoAnimations {
 
     fun durationScale(): Float = when {
         reduceMotionGlobal -> 0f
+        liteModeGlobal -> minOf(animationLevelGlobal.durationScale, 0.5f)
         else -> animationLevelGlobal.durationScale
     }
 

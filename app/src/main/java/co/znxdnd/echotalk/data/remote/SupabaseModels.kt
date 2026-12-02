@@ -370,6 +370,42 @@ data class LiveKitTokenResponse(
     val message: String? = null
 )
 
+@Serializable
+data class StoryDto(
+    val id: String = "",
+    @SerialName("owner_id") val ownerId: String = "",
+    @SerialName("drive_file_id") val driveFileId: String = "",
+    @SerialName("media_type") val mediaType: String = "image",
+    @SerialName("mime_type") val mimeType: String = "image/jpeg",
+    val width: Int = 0,
+    val height: Int = 0,
+    @SerialName("duration_ms") val durationMs: Int = 5000,
+    val caption: String? = null,
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null
+)
+
+@Serializable
+data class StoryInsertDto(
+    val id: String,
+    @SerialName("owner_id") val ownerId: String,
+    @SerialName("drive_file_id") val driveFileId: String,
+    @SerialName("media_type") val mediaType: String,
+    @SerialName("mime_type") val mimeType: String,
+    val width: Int,
+    val height: Int,
+    @SerialName("duration_ms") val durationMs: Int,
+    val caption: String? = null,
+    @SerialName("expires_at") val expiresAt: String
+)
+
+@Serializable
+data class StoryViewDto(
+    @SerialName("story_id") val storyId: String,
+    @SerialName("viewer_id") val viewerId: String,
+    @SerialName("viewed_at") val viewedAt: String? = null
+)
+
 object SupabaseMappers {
 
     fun parseIsoMillis(iso: String?): Long? {

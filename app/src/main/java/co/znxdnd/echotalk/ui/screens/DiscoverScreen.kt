@@ -3,6 +3,7 @@ package co.znxdnd.echotalk.ui.screens
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -16,6 +17,9 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -24,12 +28,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -190,15 +200,20 @@ fun DiscoverScreen(
             .echoScreenBackground()
     ) {
         // Slim Borderless Discover Header & Search
+        val focusManager = LocalFocusManager.current
+        var isSearchFocused by remember { mutableStateOf(false) }
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Single-line compact header with inline online badge and reset action
+            // Single-line compact header with aligned online badge and reset action
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 36.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -210,29 +225,32 @@ fun DiscoverScreen(
                         text = "Discover",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF10B981).copy(alpha = 0.18f))
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                    Surface(
+                        shape = CircleShape,
+                        color = Color(0xFF10B981).copy(alpha = 0.16f)
                     ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(5.dp)
+                                    .size(6.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF10B981))
                             )
                             Text(
                                 text = "${filteredUsers.count { it.online }} Online",
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF10B981)
+                                color = Color(0xFF10B981),
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -248,31 +266,32 @@ fun DiscoverScreen(
                             searchQuery = ""
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.defaultMinSize(minHeight = 28.dp)
+                        modifier = Modifier.defaultMinSize(minHeight = 32.dp)
                     ) {
-                        Text("Reset", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Reset", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            // Slim Search Bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Search name, handle, country...", fontSize = 12.sp) },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = "Search", modifier = Modifier.size(16.dp))
+            // Slim Search Bar (vertically centered 14sp BasicTextField, 48dp touch targets)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (isSearchFocused) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
                 },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.Clear, contentDescription = "Clear", modifier = Modifier.size(15.dp))
-                        }
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (isSearchFocused) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                    } else {
+                        Color.Transparent
                     }
-                },
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .heightIn(min = 48.dp)
                     .registerPhysicsSurface(
                         surfaceId = "discover_search_bar_surface",
                         material = SurfaceMaterial.WALKABLE_BAR,
@@ -288,16 +307,77 @@ fun DiscoverScreen(
                         ),
                         responseType = InteractiveResponseType.PEEK_EDGE,
                         isSafeForAutonomousPlay = true
-                    ),
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
-                    focusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                    unfocusedBorderColor = Color.Transparent
-                ),
-                singleLine = true
-            )
+                    )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(start = 12.dp, end = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search",
+                        tint = if (isSearchFocused) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { focusManager.clearFocus() }
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { isSearchFocused = it.isFocused }
+                            .testTag("discover_search_input"),
+                        decorationBox = { innerTextField ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search name, handle, country...",
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        }
+                    )
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Clear,
+                                contentDescription = "Clear",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                }
+            }
 
             // Local Recent Searches (when enabled and available)
             if (personalizationConfig.personalizationEnabled &&
@@ -318,7 +398,7 @@ fun DiscoverScreen(
                                 .clickable { searchQuery = recentTerm }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
@@ -331,7 +411,9 @@ fun DiscoverScreen(
                                 Text(
                                     text = recentTerm,
                                     fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -353,7 +435,8 @@ fun DiscoverScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 4.dp)
+                .padding(bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
                 // Filter Row: Gender & Age Range Trigger
                 LazyRow(
@@ -366,10 +449,22 @@ fun DiscoverScreen(
                     val genderOptions = listOf("All", "Male", "Female", "Non-Binary")
                     items(genderOptions) { gender ->
                         val isSelected = selectedGender == gender
-                        FilterChip(
-                            selected = isSelected,
-                            onClick = { selectedGender = gender },
-                            label = {
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { selectedGender = gender },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Text(
                                     text = when (gender) {
                                         "Male" -> "\u2642\uFE0F Male"
@@ -377,23 +472,22 @@ fun DiscoverScreen(
                                         "Non-Binary" -> "\u2728 Non-Binary"
                                         else -> "All Genders"
                                     },
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = Color.White
-                            )
-                        )
+                            }
+                        }
                     }
 
                     // Age Range Picker Trigger Chip
                     item {
                         Surface(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable {
                                     InteractionPriorityManager.instance.notifyUserTouchedElement("discover_age_filter_chip")
                                     showAgeFilterMenu = !showAgeFilterMenu
@@ -406,24 +500,26 @@ fun DiscoverScreen(
                                     responseType = InteractiveResponseType.PEEK_EDGE,
                                     isSafeForAutonomousPlay = true
                                 ),
-                            shape = RoundedCornerShape(16.dp),
-                            color = if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                            border = androidx.compose.foundation.BorderStroke(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(
                                 1.dp,
-                                if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary else Color.Transparent
+                                if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                             )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Icon(Icons.Default.Tune, contentDescription = "Age Range", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(
                                     text = "Age: ${minAge.toInt()}–${maxAge.toInt()}",
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -434,26 +530,29 @@ fun DiscoverScreen(
                             val selectedTopicCount = personalizationConfig.selectedInterests.size
                             Surface(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .heightIn(min = 36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
                                     .clickable { showTopicsDrawer = !showTopicsDrawer },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant,
-                                border = androidx.compose.foundation.BorderStroke(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                border = BorderStroke(
                                     1.dp,
-                                    if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary else Color.Transparent
+                                    if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                                 )
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(Icons.Default.AutoAwesome, contentDescription = "Topics", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                                     Text(
                                         text = if (selectedTopicCount > 0) "Topics ($selectedTopicCount)" else "Topics",
-                                        fontSize = 11.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -590,13 +689,11 @@ fun DiscoverScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
                 // Country Chips Row with Locked IP Verified Flags
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     items(availableCountries) { country ->
@@ -604,26 +701,29 @@ fun DiscoverScreen(
                         val flag = if (country == "All") "\uD83C\uDF10" else getCountryFlag(users.find { it.country == country }?.countryCode.orEmpty())
                         Surface(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .heightIn(min = 36.dp)
+                                .clip(RoundedCornerShape(18.dp))
                                 .clickable { selectedCountry = country },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                            border = androidx.compose.foundation.BorderStroke(
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            border = BorderStroke(
                                 1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                             )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(text = flag, fontSize = 12.sp)
+                                Text(text = flag, fontSize = 13.sp, maxLines = 1, softWrap = false)
                                 Text(
                                     text = country,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

@@ -62,6 +62,7 @@ import co.znxdnd.echotalk.data.local.SyncManager
 import co.znxdnd.echotalk.data.personalization.AnimationLevel
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.data.repository.StoriesRepository
 import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
 import co.znxdnd.echotalk.security.AppLockManager
@@ -564,6 +565,7 @@ fun SettingsScreen(
         var newPass by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showChangePasswordDialog = false },
+            modifier = Modifier.imePadding(),
             containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Change Password", fontWeight = FontWeight.Bold) },
             text = {
@@ -1008,6 +1010,7 @@ fun SettingsScreen(
         var reason by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showReportUserDialog = false },
+            modifier = Modifier.imePadding(),
             containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Report User", fontWeight = FontWeight.Bold) },
             text = {
@@ -1100,6 +1103,7 @@ fun SettingsScreen(
         val clipboard = LocalClipboardManager.current
         AlertDialog(
             onDismissRequest = { showReportProblemDialog = false },
+            modifier = Modifier.imePadding(),
             containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Report a Problem", fontWeight = FontWeight.Bold) },
             text = {
@@ -2315,6 +2319,8 @@ private fun SettingsStoragePage(
     val context = LocalContext.current
     val view = LocalView.current
     val coroutineScope = rememberCoroutineScope()
+    val storiesRepository = remember(context) { StoriesRepository.getInstance(context) }
+    val pendingStoryCleanups by storiesRepository.pendingCleanupCount.collectAsState()
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
@@ -2484,6 +2490,51 @@ private fun SettingsStoragePage(
                         Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Flush Offline Messages Now", fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+
+        if (pendingStoryCleanups > 0) {
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Expired Stories Cleanup", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "$pendingStoryCleanups pending",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = semanticTokens.warning
+                            )
+                        }
+                        Text(
+                            text = "Some expired stories are waiting for Google Drive or network availability to complete 3-step cleanup.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    storiesRepository.sweepExpiredStories()
+                                    Toast.makeText(context, "Retried expired stories cleanup", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Default.CleaningServices, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Retry Story Cleanup", fontSize = 12.sp)
+                        }
                     }
                 }
             }

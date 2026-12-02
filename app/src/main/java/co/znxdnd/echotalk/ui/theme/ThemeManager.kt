@@ -553,6 +553,7 @@ object ThemeManager {
  * SemanticInteractionColors, SemanticColorTokens, and scaled curated typography into the Compose tree.
  * Seamlessly switches between the built-in themes and up to 10 user-saved custom themes.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun DynamicThemeProvider(
     theme: AppTheme,
@@ -597,11 +598,22 @@ fun DynamicThemeProvider(
         )
     }
 
+    val useCustomOverscroll = !co.znxdnd.echotalk.ui.components.EchoAnimations.isMotionReduced() &&
+        !co.znxdnd.echotalk.ui.components.EchoAnimations.liteModeGlobal &&
+        personalizationConfig.animationLevel != co.znxdnd.echotalk.data.personalization.AnimationLevel.OFF &&
+        personalizationConfig.performanceMode != co.znxdnd.echotalk.data.personalization.PerformanceMode.BATTERY_SAVER
+
+    @Suppress("DEPRECATION")
     CompositionLocalProvider(
         LocalThemeManager provides ThemeManager,
         LocalThemeCustomColors provides customColors,
         LocalSemanticInteractionColors provides semanticColors,
-        LocalSemanticColorTokens provides semanticTokens
+        LocalSemanticColorTokens provides semanticTokens,
+        androidx.compose.foundation.LocalOverscrollConfiguration provides if (useCustomOverscroll) {
+            null
+        } else {
+            androidx.compose.foundation.OverscrollConfiguration()
+        }
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

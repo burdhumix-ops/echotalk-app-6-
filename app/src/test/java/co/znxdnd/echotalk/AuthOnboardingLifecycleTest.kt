@@ -294,4 +294,29 @@ class AuthOnboardingLifecycleTest {
         assertTrue(db.chatMessageDao().getMessagesForConversation(ownerUid, "dm:partner-2").isEmpty())
         assertNotNull(OnboardingManager.getInstance(context).state.value)
     }
+
+    @Test
+    fun authScreen_displaysValidationAndCredentialErrorsCleanly() {
+        composeRule.setContent {
+            EchoTalkTheme {
+                AuthScreen(onAuthSuccess = {})
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Submitting empty form shows field validation messages rather than crashing
+        composeRule.onNodeWithTag("auth_submit_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Enter your username or email").assertIsDisplayed()
+        composeRule.onNodeWithText("Enter your password").assertIsDisplayed()
+
+        // Invalid username/password shows meaningful error banner without hiding Google Sign-In
+        composeRule.onNodeWithTag("auth_identifier_input").performScrollTo().performTextInput("@validuser")
+        composeRule.onNodeWithTag("auth_password_input").performScrollTo().performTextInput("123")
+        composeRule.onNodeWithTag("auth_submit_button").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_error_banner").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText(AuthConstants.GENERIC_INVALID_CREDENTIALS).assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_google_button").performScrollTo().assertIsDisplayed()
+    }
 }

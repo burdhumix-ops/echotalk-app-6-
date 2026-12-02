@@ -10,7 +10,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -29,12 +30,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import co.znxdnd.echotalk.ui.motion.GestureSafetyPhysics
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
 import kotlinx.coroutines.delay
@@ -55,7 +58,9 @@ fun VoiceNotePlayer(
     audioFilePath: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val view = LocalView.current
+    val hapticManager = remember(context) { EchoHapticManager.getInstance(context) }
 
     val totalSeconds = remember(duration) {
         parseDurationToSeconds(duration)
@@ -243,14 +248,45 @@ fun VoiceNotePlayer(
                         }
                     }
                     .pointerInput(totalSeconds) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                isDragging = true
-                                val seekFraction = (offset.x / size.width).coerceIn(0f, 1f)
-                                progress = seekFraction
-                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                            },
-                            onDragEnd = {
+                        val slop = viewConfiguration.touchSlop
+                        var lastDetentBucket = -1
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            var locked = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                val delta = change.position - change.previousPosition
+                                totalDx += delta.x
+                                totalDy += delta.y
+                                if (!locked) {
+                                    if (GestureSafetyPhysics.shouldCancelForVerticalScroll(totalDx, totalDy, slop)) {
+                                        break
+                                    }
+                                    if (GestureSafetyPhysics.shouldLockHorizontalSwipe(totalDx, totalDy, slop)) {
+                                        locked = true
+                                        isDragging = true
+                                        change.consume()
+                                        val seekFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                        progress = seekFraction
+                                        lastDetentBucket = (seekFraction * 10f).toInt()
+                                        hapticManager.performPixelGestureStart(view)
+                                    }
+                                } else {
+                                    change.consume()
+                                    val seekFraction = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    progress = seekFraction
+                                    val bucket = (seekFraction * 10f).toInt()
+                                    if (bucket != lastDetentBucket) {
+                                        lastDetentBucket = bucket
+                                        hapticManager.performPixelDragNotch(view)
+                                    }
+                                }
+                            }
+                            if (locked) {
                                 isDragging = false
                                 if (isPlaying) {
                                     val mp = activeMediaPlayer
@@ -260,16 +296,8 @@ fun VoiceNotePlayer(
                                         startPlayback(progress)
                                     }
                                 }
-                            },
-                            onDragCancel = {
-                                isDragging = false
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                val seekFraction = (change.position.x / size.width).coerceIn(0f, 1f)
-                                progress = seekFraction
                             }
-                        )
+                        }
                     }
                     .testTag("voice_note_waveform_track")
             ) {

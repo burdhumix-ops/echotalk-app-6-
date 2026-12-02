@@ -1794,7 +1794,10 @@ class EchoTalkRepository private constructor() {
         isGif: Boolean = false,
         stickerPackId: String? = null,
         isForwarded: Boolean = false,
-        forwardedFrom: String? = null
+        forwardedFrom: String? = null,
+        replyToId: String? = null,
+        replyToSender: String? = null,
+        replyToText: String? = null
     ): Pair<Boolean, String?> {
         val recipient = _users.value.find { it.id == recipientId }
             ?: return Pair(false, "User not found")
@@ -1843,6 +1846,10 @@ class EchoTalkRepository private constructor() {
             stickerPackId = stickerPackId,
             isForwarded = isForwarded,
             forwardedFrom = forwardedFrom,
+            replyToId = replyToId,
+            replyToSender = replyToSender,
+            replyToText = replyToText,
+            timestampMillis = nowMs,
             expiresAtMillis = dmExpiresAtMs
         )
 

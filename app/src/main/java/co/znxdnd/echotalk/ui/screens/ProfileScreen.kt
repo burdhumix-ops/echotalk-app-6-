@@ -1,5 +1,6 @@
 package co.znxdnd.echotalk.ui.screens
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -7,6 +8,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -70,6 +74,7 @@ import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.getCountryFlag
 import co.znxdnd.echotalk.utils.getGenderIcon
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ProfileScreen(
     repository: EchoTalkRepository,
@@ -307,10 +312,18 @@ fun ProfileScreen(
                         }
 
                         if (isEditingBio) {
+                            val bioBringRequester = remember { BringIntoViewRequester() }
                             OutlinedTextField(
                                 value = editedBio,
                                 onValueChange = { editedBio = it },
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .bringIntoViewRequester(bioBringRequester)
+                                    .onFocusChanged {
+                                        if (it.isFocused) {
+                                            profileScope.launch { bioBringRequester.bringIntoView() }
+                                        }
+                                    },
                                 shape = RoundedCornerShape(10.dp),
                                 singleLine = false
                             )
@@ -613,6 +626,7 @@ fun ProfileScreen(
             if (showAddNoteDialog) {
                 Dialog(onDismissRequest = { showAddNoteDialog = false }) {
                     Surface(
+                        modifier = Modifier.imePadding(),
                         shape = RoundedCornerShape(22.dp),
                         color = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
                         border = if (ThemeManager.colors.isAuroraPulse) auroraGlassBorder(1f, AuroraGlassTint.DIALOG) else null
@@ -1021,12 +1035,20 @@ fun ProfileScreen(
                         }
                     }
 
+                    val verifyUrlRequester = remember { BringIntoViewRequester() }
                     OutlinedTextField(
                         value = verificationPhotoDraft,
                         onValueChange = { verificationPhotoDraft = it },
                         label = { Text("Photo URL or Base64 Image", fontSize = 11.sp) },
                         placeholder = { Text("https://...", fontSize = 11.sp) },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .bringIntoViewRequester(verifyUrlRequester)
+                            .onFocusChanged {
+                                if (it.isFocused) {
+                                    profileScope.launch { verifyUrlRequester.bringIntoView() }
+                                }
+                            },
                         shape = RoundedCornerShape(12.dp),
                         singleLine = true
                     )

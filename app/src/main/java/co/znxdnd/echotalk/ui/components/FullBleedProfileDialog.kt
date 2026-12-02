@@ -6,12 +6,14 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -22,14 +24,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -142,13 +150,15 @@ fun FullBleedProfileDialog(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(bottom = 36.dp)
             ) {
-                // Top Slidable Photo Carousel Container with Rounded Bottom (28.dp)
+                // Top Slidable Photo Carousel Container with status bar breathing room and 28.dp rounded corners
                 item {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(top = 8.dp)
                             .height(390.dp)
-                            .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
+                            .clip(RoundedCornerShape(28.dp))
                     ) {
                         // Horizontal Photo Pager
                         HorizontalPager(
@@ -203,12 +213,11 @@ fun FullBleedProfileDialog(
                                 )
                         )
 
-                        // Top Navigation / Close Row
+                        // Top Navigation / Close Row (inside photo container, no duplicate statusBarsPadding)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -286,12 +295,30 @@ fun FullBleedProfileDialog(
                     }
                 }
 
-                // Action Bar (Like, Message, Friend, Gift 🎁)
+                // Action Bar (Like, Message, Call, Video, Friend, Gift 🎁)
                 item {
+                    val actionBarScrollState = rememberScrollState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                            .drawWithContent {
+                                drawContent()
+                                if (actionBarScrollState.canScrollForward) {
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colorStops = arrayOf(
+                                                0.88f to Color.Black,
+                                                1.0f to Color.Transparent
+                                            )
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                            }
+                            .horizontalScroll(actionBarScrollState)
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .testTag("profile_action_bar_row"),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -324,7 +351,9 @@ fun FullBleedProfileDialog(
                                     text = "${user.likesCount}",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFEF4444)
+                                    color = Color(0xFFEF4444),
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -335,20 +364,25 @@ fun FullBleedProfileDialog(
                                 onDismiss()
                                 onStartDM(user)
                             },
-                            modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(20.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFF2563EB),
                                 contentColor = Color.White
                             ),
-                            contentPadding = PaddingValues(vertical = 10.dp)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Text("Message", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "Message",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
 
@@ -435,7 +469,9 @@ fun FullBleedProfileDialog(
                                         isPending -> if (isAuroraPulse) Color(0xFF92400E) else Color(0xFFFBBF24)
                                         isAuroraPulse -> AuroraPulseInkPrimary
                                         else -> Color.White
-                                    }
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -443,8 +479,11 @@ fun FullBleedProfileDialog(
                         // Gift 🎁 Button: Gradient accent button
                         Surface(
                             modifier = Modifier
+                                .widthIn(min = 72.dp)
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(20.dp))
-                                .clickable { showGiftSheet = true },
+                                .clickable { showGiftSheet = true }
+                                .testTag("profile_gift_button"),
                             shape = RoundedCornerShape(20.dp),
                             color = Color.Transparent
                         ) {
@@ -458,15 +497,22 @@ fun FullBleedProfileDialog(
                                             )
                                         )
                                     )
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(text = "\uD83C\uDF81", fontSize = 14.sp)
-                                    Text("Gift", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    Text(text = "\uD83C\uDF81", fontSize = 14.sp, maxLines = 1, softWrap = false)
+                                    Text(
+                                        text = "Gift",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                 }
                             }
                         }

@@ -307,6 +307,8 @@ class MainActivity : ComponentActivity() {
                                 showOnlineStatus = repository.settings.value.onlineStatus
                             )
                             callController.startIncomingCallListenerIfSignedIn()
+                            co.znxdnd.echotalk.data.repository.StoriesRepository.getInstance(this@MainActivity)
+                                .sweepExpiredStories()
                         }
                         handleLaunchIntentExtras(intent)
                         companionController.onAppEvent(CompanionAppEvent.AppOpened)
@@ -585,7 +587,10 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> {
                         val navBarBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-                        val floatingBarClearance = if (isImmersive) 0.dp else (78.dp + navBarBottomInset)
+                        val imeBottomPx = WindowInsets.ime.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+                        val navBottomPx = WindowInsets.navigationBars.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+                        val isKeyboardOpen = imeBottomPx > navBottomPx + 8
+                        val floatingBarClearance = if (isImmersive || isKeyboardOpen) 0.dp else (78.dp + navBarBottomInset)
 
                         CompositionLocalProvider(LocalFloatingBottomBarClearance provides floatingBarClearance) {
                             Box(
@@ -622,6 +627,7 @@ class MainActivity : ComponentActivity() {
                                 Scaffold(
                                     modifier = Modifier.fillMaxSize(),
                                     containerColor = echoScaffoldContainerColor(),
+                                    contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                     topBar = {
                                         if (!isImmersive) {
                                             TopBar(
@@ -635,20 +641,25 @@ class MainActivity : ComponentActivity() {
                                         }
                                     }
                                 ) { innerPadding ->
+                                    val immersiveTopPad = if (isImmersive) {
+                                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                                    } else {
+                                        innerPadding.calculateTopPadding()
+                                    }
+                                    val immersiveBottomPad = if (isImmersive) navBarBottomInset else 0.dp
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .padding(
-                                                top = if (isImmersive) {
-                                                    WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                                                } else {
-                                                    innerPadding.calculateTopPadding()
-                                                },
-                                                bottom = if (isImmersive) {
-                                                    navBarBottomInset
-                                                } else {
-                                                    0.dp // Content extends full-bleed under the floating BottomNavBar
-                                                }
+                                                top = immersiveTopPad,
+                                                bottom = immersiveBottomPad
+                                            )
+                                            .then(
+                                                if (isImmersive) {
+                                                    Modifier.consumeWindowInsets(
+                                                        WindowInsets.statusBars.union(WindowInsets(bottom = immersiveBottomPad))
+                                                    )
+                                                } else Modifier
                                             )
                                     ) {
                                         AnimatedContent(
@@ -739,8 +750,8 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
 
-                                // Overlapping frosted glass floating BottomNavBar
-                                if (!isImmersive) {
+                                // Overlapping frosted glass floating BottomNavBar (hidden cleanly when keyboard is open)
+                                if (!isImmersive && !isKeyboardOpen) {
                                     val activeTourTargetTab = if (tourState.isVisible && !tourState.showCelebration) {
                                         tourFocusTabForStep(tourState.stepIndex)
                                     } else {
@@ -1037,6 +1048,8 @@ class MainActivity : ComponentActivity() {
                     ghostMode = repository.settings.value.ghostMode,
                     force = true
                 )
+                co.znxdnd.echotalk.data.repository.StoriesRepository.getInstance(this@MainActivity)
+                    .sweepExpiredStories()
             }
         }
     }

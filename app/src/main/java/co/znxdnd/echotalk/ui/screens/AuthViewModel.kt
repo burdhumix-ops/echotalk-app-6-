@@ -250,11 +250,15 @@ class AuthViewModel(
                 onFailure = { error ->
                     val now = System.currentTimeMillis()
                     val rateLimit = findRateLimitException(error)
-                    val isOffline = error.message?.contains("offline", ignoreCase = true) == true
-                    if (isOffline) {
+                    val msgText = error.message.orEmpty()
+                    val isOffline = msgText.contains("offline", ignoreCase = true)
+                    val isConfigOrUnavailable = msgText.contains("not configured", ignoreCase = true) ||
+                        msgText.contains("service unavailable", ignoreCase = true)
+                    val isEmailNotConfirmed = msgText.contains("confirm your email", ignoreCase = true)
+                    if (isOffline || isConfigOrUnavailable) {
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,
-                            bannerError = AuthConstants.OFFLINE_ERROR_MESSAGE
+                            bannerError = msgText.ifBlank { AuthConstants.OFFLINE_ERROR_MESSAGE }
                         )
                     } else if (rateLimit != null) {
                         val deadline = AuthCooldownCalculator.nextCooldownDeadline(
@@ -278,10 +282,10 @@ class AuthViewModel(
                             startCooldownTicker(deadline)
                         }
                         val remaining = AuthCooldownCalculator.remainingSeconds(deadline, now)
-                        val msg = if (remaining > 0) {
-                            "Too many failed attempts. Try again in ${remaining}s."
-                        } else {
-                            AuthConstants.GENERIC_INVALID_CREDENTIALS
+                        val msg = when {
+                            remaining > 0 -> "Too many failed attempts. Try again in ${remaining}s."
+                            isEmailNotConfirmed -> msgText
+                            else -> AuthConstants.GENERIC_INVALID_CREDENTIALS
                         }
                         _uiState.value = _uiState.value.copy(
                             isLoading = false,

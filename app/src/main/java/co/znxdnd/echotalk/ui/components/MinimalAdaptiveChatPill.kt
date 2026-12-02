@@ -15,6 +15,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -34,12 +35,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -112,6 +117,7 @@ data class ChatPillAction(
  * - Houses secondary actions in an expandable glass tools pill tray to prevent visual clutter.
  * - Adapts automatically to Aurora Pulse and every active EchoTalks theme.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MinimalAdaptiveChatPill(
     text: String,
@@ -148,6 +154,8 @@ fun MinimalAdaptiveChatPill(
     val view = LocalView.current
     val haptic = remember(context) { EchoHapticManager.getInstance(context) }
     val isAuroraPulse = ThemeManager.colors.isAuroraPulse
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    val coroutineScope = rememberCoroutineScope()
 
     var isFocused by remember { mutableStateOf(false) }
     var internalToolsOpen by remember { mutableStateOf(false) }
@@ -223,6 +231,7 @@ fun MinimalAdaptiveChatPill(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
+                .bringIntoViewRequester(bringIntoViewRequester)
                 .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 6.dp + bottomExtraPadding)
                 .animateContentSize(
                     animationSpec = spring(
@@ -432,6 +441,11 @@ fun MinimalAdaptiveChatPill(
                             .fillMaxWidth()
                             .onFocusChanged { focusState ->
                                 isFocused = focusState.isFocused
+                                if (focusState.isFocused) {
+                                    coroutineScope.launch {
+                                        bringIntoViewRequester.bringIntoView()
+                                    }
+                                }
                             }
                             .then(if (inputTestTag != null) Modifier.testTag(inputTestTag) else Modifier)
 

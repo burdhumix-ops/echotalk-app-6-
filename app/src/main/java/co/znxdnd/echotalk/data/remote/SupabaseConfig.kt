@@ -13,12 +13,16 @@ object SupabaseConfig {
 
     val url: String
         get() = readBuildConfigField("SUPABASE_URL")
+            .trim()
+            .trim('"', '\'')
             .ifBlank { PUBLIC_SUPABASE_URL }
             .trim()
             .trimEnd('/')
 
     val publishableKey: String
-        get() = readBuildConfigField("SUPABASE_PUBLISHABLE_KEY").trim()
+        get() = readBuildConfigField("SUPABASE_PUBLISHABLE_KEY")
+            .trim()
+            .trim('"', '\'')
 
     private fun readBuildConfigField(fieldName: String): String {
         return try {
@@ -33,8 +37,8 @@ object SupabaseConfig {
         get() = isValidConfig(url, publishableKey)
 
     fun isValidConfig(candidateUrl: String, candidateKey: String): Boolean {
-        val cleanUrl = candidateUrl.trim()
-        val cleanKey = candidateKey.trim()
+        val cleanUrl = candidateUrl.trim().trim('"', '\'')
+        val cleanKey = candidateKey.trim().trim('"', '\'')
         if (cleanUrl.isBlank() || cleanKey.isBlank()) return false
         if (cleanUrl.startsWith("YOUR_", ignoreCase = true) || cleanKey.startsWith("YOUR_", ignoreCase = true)) {
             return false
@@ -42,10 +46,29 @@ object SupabaseConfig {
         if (cleanUrl.contains("placeholder", ignoreCase = true) || cleanKey.contains("placeholder", ignoreCase = true)) {
             return false
         }
+        if (cleanKey.startsWith("sb_secret_", ignoreCase = true) || isServiceRoleJwt(cleanKey)) {
+            return false
+        }
         val validScheme = cleanUrl.startsWith("https://", ignoreCase = true) ||
             cleanUrl.startsWith("http://localhost", ignoreCase = true) ||
             cleanUrl.startsWith("http://10.0.2.2", ignoreCase = true)
         return validScheme && cleanKey.length >= 20
+    }
+
+    private fun isServiceRoleJwt(candidateKey: String): Boolean {
+        if (!candidateKey.startsWith("eyJ")) return false
+        val parts = candidateKey.split('.')
+        if (parts.size != 3) return false
+        return try {
+            val decodedBytes = android.util.Base64.decode(
+                parts[1],
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
+            val payload = String(decodedBytes, Charsets.UTF_8)
+            Regex("\"role\"\\s*:\\s*\"service_role\"", RegexOption.IGNORE_CASE).containsMatchIn(payload)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     const val STORAGE_BUCKET_PROFILE_IMAGES = "profile-images"

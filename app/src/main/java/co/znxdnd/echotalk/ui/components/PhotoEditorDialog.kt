@@ -197,7 +197,9 @@ fun PhotoEditorDialog(
     onSend: (isViewOnce: Boolean) -> Unit,
     onDismiss: () -> Unit,
     initialImageUri: Uri? = null,
-    onSendRendered: ((isViewOnce: Boolean, renderedFilePath: String?) -> Unit)? = null
+    onSendRendered: ((isViewOnce: Boolean, renderedFilePath: String?) -> Unit)? = null,
+    primaryActionLabel: String = "Send",
+    allowViewOnceToggle: Boolean = true
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -289,6 +291,8 @@ fun PhotoEditorDialog(
         ColorMatrix(ProImageEngine.buildColorMatrix(state.adjustments))
     }
 
+    val accentColor = MaterialTheme.colorScheme.primary
+
     Dialog(
         onDismissRequest = { if (!isExporting) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -300,10 +304,12 @@ fun PhotoEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Header Row 1: Close + Studio Identity + Pick Photo + Pinned View-Once Toggle
+                // Header Row 1: Close + Studio Identity + Pick Photo + optional View-Once Toggle
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -311,34 +317,36 @@ fun PhotoEditorDialog(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         IconButton(
                             onClick = { if (!isExporting) onDismiss() },
-                            modifier = Modifier.testTag("photo_editor_close")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("photo_editor_close")
                         ) {
                             Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                         }
                         Column {
                             Text(
-                                text = "PRO STUDIO",
+                                text = "Studio Editor",
                                 color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
                             )
                             val bmpInfo = previewBitmap?.let { "${it.width}×${it.height}" } ?: "Loading..."
                             val rotTag = if (state.transform.rotationDegrees != 0) " • ${state.transform.rotationDegrees}°" else ""
                             Text(
                                 text = "$bmpInfo$rotTag",
                                 color = Color(0xFF94A3B8),
-                                fontSize = 10.sp
+                                fontSize = 11.sp
                             )
                         }
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
@@ -347,33 +355,38 @@ fun PhotoEditorDialog(
                                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                 )
                             },
-                            modifier = Modifier.testTag("photo_editor_pick_photo")
-                        ) {
-                            Icon(Icons.Default.PhotoLibrary, contentDescription = "Pick Photo", tint = Color(0xFF38BDF8))
-                        }
-                        Surface(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable {
-                                    haptic.performMessengerFlameTap(view)
-                                    isViewOnce = !isViewOnce
-                                }
-                                .testTag("photo_editor_view_once"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isViewOnce) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.14f)
+                                .size(48.dp)
+                                .testTag("photo_editor_pick_photo")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            Icon(Icons.Default.PhotoLibrary, contentDescription = "Pick Photo", tint = accentColor)
+                        }
+                        if (allowViewOnceToggle) {
+                            Surface(
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        haptic.performMessengerFlameTap(view)
+                                        isViewOnce = !isViewOnce
+                                    }
+                                    .testTag("photo_editor_view_once"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isViewOnce) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.14f)
                             ) {
-                                Text("🔥", fontSize = 11.sp)
-                                Text(
-                                    text = if (isViewOnce) "Once" else "Keep",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isViewOnce) Color.Black else Color.White
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text("🔥", fontSize = 12.sp)
+                                    Text(
+                                        text = if (isViewOnce) "Once" else "Keep",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isViewOnce) Color.Black else Color.White
+                                    )
+                                }
                             }
                         }
                     }
@@ -512,14 +525,13 @@ fun PhotoEditorDialog(
                     }
                 }
 
-                // Studio Darkroom Viewport
+                // Studio Darkroom Viewport (clean borderless dark surface)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(Color(0xFF0B1120))
-                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF0A0F1C))
                         .onSizeChanged { canvasSize = it },
                     contentAlignment = Alignment.Center
                 ) {
@@ -924,12 +936,12 @@ fun PhotoEditorDialog(
                                 ) {
                                     LazyRow(
                                         modifier = Modifier.weight(1f),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         items(STUDIO_COLORS) { color ->
                                             Box(
                                                 modifier = Modifier
-                                                    .size(26.dp)
+                                                    .size(34.dp)
                                                     .clip(CircleShape)
                                                     .background(color)
                                                     .clickable {
@@ -937,18 +949,18 @@ fun PhotoEditorDialog(
                                                         brushColor = color
                                                     }
                                                     .then(
-                                                        if (brushColor == color) Modifier.border(2.dp, Color.White, CircleShape)
-                                                        else Modifier
+                                                        if (brushColor == color) Modifier.border(2.5.dp, Color.White, CircleShape)
+                                                        else Modifier.border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
                                                     )
                                             )
                                         }
                                     }
-                                    Text("${brushSizePx.roundToInt()}px", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
+                                    Text("${brushSizePx.roundToInt()}px", color = Color.White.copy(alpha = 0.85f), fontSize = 11.sp)
                                     Slider(
                                         value = brushSizePx,
                                         onValueChange = { brushSizePx = it },
                                         valueRange = 4f..32f,
-                                        modifier = Modifier.width(88.dp)
+                                        modifier = Modifier.width(96.dp)
                                     )
                                 }
                             }
@@ -1017,7 +1029,7 @@ fun PhotoEditorDialog(
                                         STUDIO_COLORS.take(5).forEach { c ->
                                             Box(
                                                 modifier = Modifier
-                                                    .size(22.dp)
+                                                    .size(32.dp)
                                                     .clip(CircleShape)
                                                     .background(c)
                                                     .clickable {
@@ -1026,6 +1038,10 @@ fun PhotoEditorDialog(
                                                         }
                                                         pushState(state.copy(textOverlays = updated))
                                                     }
+                                                    .then(
+                                                        if (selectedOverlay.color == c) Modifier.border(2.dp, Color.White, CircleShape)
+                                                        else Modifier
+                                                    )
                                             )
                                         }
                                         Slider(
@@ -1040,6 +1056,12 @@ fun PhotoEditorDialog(
                                             valueRange = 0.6f..2.0f,
                                             modifier = Modifier.weight(1f)
                                         )
+                                        Text(
+                                            text = "${(selectedOverlay.scale * 100).roundToInt()}%",
+                                            color = Color.White.copy(alpha = 0.8f),
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
                                     }
                                 }
                             }
@@ -1053,12 +1075,13 @@ fun PhotoEditorDialog(
                         ) {
                             LazyRow(
                                 modifier = Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 items(StudioEditorTab.entries) { tab ->
                                     val selected = activeTab == tab
                                     Surface(
                                         modifier = Modifier
+                                            .defaultMinSize(minHeight = 40.dp)
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable {
                                                 haptic.performTelegramPhotoToolSwitch(view)
@@ -1066,27 +1089,31 @@ fun PhotoEditorDialog(
                                             }
                                             .testTag("photo_editor_tab_${tab.name.lowercase()}"),
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) Color(0xFF6366F1) else Color.White.copy(alpha = 0.08f)
+                                        color = if (selected) accentColor else Color.White.copy(alpha = 0.08f)
                                     ) {
-                                        Text(
-                                            text = tab.label,
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                                        )
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = tab.label,
+                                                color = Color.White,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(6.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
 
                             IconButton(
                                 onClick = {
                                     haptic.performTelegramMediaDelete(view)
                                     pushState(EditorSnapshot())
                                 },
-                                modifier = Modifier.testTag("photo_editor_reset")
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("photo_editor_reset")
                             ) {
                                 Icon(Icons.Default.RestartAlt, contentDescription = "Reset All", tint = Color(0xFFFB7185))
                             }
@@ -1120,17 +1147,19 @@ fun PhotoEditorDialog(
                                     }
                                 },
                                 enabled = !isExporting && sourceBitmap != null,
-                                modifier = Modifier.testTag("photo_editor_send_button"),
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
+                                    .testTag("photo_editor_send_button"),
+                                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
                                 shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 if (isExporting) {
                                     CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
                                 } else {
                                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Send", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(primaryActionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

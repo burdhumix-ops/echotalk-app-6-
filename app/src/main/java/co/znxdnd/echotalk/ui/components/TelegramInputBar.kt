@@ -313,8 +313,8 @@ fun TelegramInputBar(
         } else null,
         dockSurfaceModifier = dockModifier,
         pillSurfaceModifier = pillPhysicsModifier,
-        applyNavigationBarPadding = true,
-        applyImePadding = false,
+        applyNavigationBarPadding = false,
+        applyImePadding = true,
         modifier = modifier
     )
 }

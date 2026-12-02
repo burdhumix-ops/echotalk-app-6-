@@ -206,7 +206,8 @@ fun TopBar(
                 IconButton(
                     onClick = onOpenSoundscapes,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
                         .background(pillColor)
                 ) {
@@ -256,7 +257,8 @@ fun TopBar(
                 IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.VIOLET) else pillColor)
                 ) {

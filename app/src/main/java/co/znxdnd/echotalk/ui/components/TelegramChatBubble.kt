@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import co.znxdnd.echotalk.audio.SoundEffectManager
 import co.znxdnd.echotalk.companion.interaction.AnchorRole
 import co.znxdnd.echotalk.companion.interaction.InteractionAnchor
@@ -146,25 +147,29 @@ fun TelegramChatBubble(
     onReactionClick: (String) -> Unit = {},
     messageTextSizeSp: Float = 14f,
     onRetryFailed: () -> Unit = {},
+    isFirstInGroup: Boolean = true,
+    isLastInGroup: Boolean = true,
+    showMetadata: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val view = LocalView.current
 
-    // Telegram Asymmetrical Bubble Shapes
-    val outgoingShape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 16.dp,
-        bottomStart = 16.dp,
-        bottomEnd = 4.dp // Telegram sharp tail on bottom-right
+    // Grouped bubble geometry: 18dp soft outer corners, 10dp stacked edge, 5dp tail corner on last-in-group
+    val bubbleShape = RoundedCornerShape(
+        topStart = if (!isMe && !isFirstInGroup) 10.dp else 18.dp,
+        topEnd = if (isMe && !isFirstInGroup) 10.dp else 18.dp,
+        bottomStart = when {
+            isMe -> 18.dp
+            isLastInGroup -> 5.dp
+            else -> 10.dp
+        },
+        bottomEnd = when {
+            !isMe -> 18.dp
+            isLastInGroup -> 5.dp
+            else -> 10.dp
+        }
     )
-    val incomingShape = RoundedCornerShape(
-        topStart = 16.dp,
-        topEnd = 16.dp,
-        bottomStart = 4.dp, // Telegram sharp tail on bottom-left
-        bottomEnd = 16.dp
-    )
-    val bubbleShape = if (isMe) outgoingShape else incomingShape
 
     // Base background colors
     val finalBubbleColor = if (isMe) {
@@ -185,7 +190,7 @@ fun TelegramChatBubble(
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .pointerInput(message.id) {
@@ -201,9 +206,10 @@ fun TelegramChatBubble(
             },
         contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart
     ) {
+        val maxBubbleWidth = (maxWidth * 0.78f).coerceAtMost(360.dp)
         Column(
             horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
-            modifier = Modifier.widthIn(max = 300.dp)
+            modifier = Modifier.widthIn(max = maxBubbleWidth)
         ) {
 
             // 1. STICKER MESSAGE (Telegram borderless sticker presentation)
@@ -461,7 +467,7 @@ fun TelegramChatBubble(
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
                     ) {
 
-                        // FORWARDED HEADER (Telegram Style)
+                        // FORWARDED HEADER
                         if (message.isForwarded) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -481,6 +487,65 @@ fun TelegramChatBubble(
                                     fontWeight = FontWeight.SemiBold,
                                     color = if (isMe) Color.White.copy(alpha = 0.90f) else MaterialTheme.colorScheme.primary
                                 )
+                            }
+                        }
+
+                        // QUOTED REPLY PREVIEW (structured fields or legacy inline prefix fallback)
+                        val legacyParsedReply = remember(displayedText, message.replyToSender) {
+                            if (!message.replyToSender.isNullOrBlank()) {
+                                Triple(message.replyToSender, message.replyToText.orEmpty(), displayedText)
+                            } else if (displayedText.startsWith("Replying to ")) {
+                                val newlineIdx = displayedText.indexOf('\n')
+                                val header = if (newlineIdx > 0) displayedText.substring(0, newlineIdx) else ""
+                                val rest = if (newlineIdx > 0 && newlineIdx + 1 < displayedText.length) displayedText.substring(newlineIdx + 1) else displayedText
+                                val colonIdx = header.indexOf(':')
+                                if (colonIdx > 12) {
+                                    val senderLabel = header.substring(12, colonIdx).trim()
+                                    val quoteSnippet = header.substring(colonIdx + 1).trim().trim('"')
+                                    Triple(senderLabel, quoteSnippet, rest)
+                                } else null
+                            } else null
+                        }
+                        if (legacyParsedReply != null) {
+                            val (rSender, rSnippet, _) = legacyParsedReply
+                            Row(
+                                modifier = Modifier
+                                    .padding(bottom = 6.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (isMe) Color.White.copy(alpha = 0.14f)
+                                        else MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .height(26.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(if (isMe) Color.White else MaterialTheme.colorScheme.primary)
+                                )
+                                Column {
+                                    Text(
+                                        text = rSender,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isMe) Color.White else MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (rSnippet.isNotBlank()) {
+                                        Text(
+                                            text = rSnippet,
+                                            fontSize = 11.sp,
+                                            color = metaColor,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -730,25 +795,59 @@ fun TelegramChatBubble(
                             )
                         }
 
-                        // STANDARD / STUDIO PHOTO + TEXT MESSAGE WITH EMBEDDED TELEGRAM TIMESTAMP & TICKS
+                        // STANDARD / STUDIO PHOTO + TEXT MESSAGE WITH EMBEDDED TIMESTAMP & TICKS
                         else {
                             val photoUrl = message.mediaUrl
                             val hasRealPhoto = !photoUrl.isNullOrBlank() &&
                                 (photoUrl.startsWith("/") || photoUrl.startsWith("http") || photoUrl.startsWith("content://") || photoUrl.startsWith("file://"))
                             if (hasRealPhoto) {
-                                AsyncImage(
+                                SubcomposeAsyncImage(
                                     model = if (photoUrl!!.startsWith("/")) java.io.File(photoUrl) else photoUrl,
                                     contentDescription = message.text,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .widthIn(max = 240.dp)
                                         .height(170.dp)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    loading = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.25f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(22.dp),
+                                                strokeWidth = 2.dp,
+                                                color = if (isMe) Color.White else MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    },
+                                    error = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(MaterialTheme.colorScheme.surfaceVariant),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.BrokenImage,
+                                                contentDescription = "Media unavailable",
+                                                tint = metaColor
+                                            )
+                                        }
+                                    }
                                 )
                                 Spacer(modifier = Modifier.height(6.dp))
                             }
+                            val renderedBodyText = if (message.replyToSender.isNullOrBlank() && displayedText.startsWith("Replying to ")) {
+                                val newlineIdx = displayedText.indexOf('\n')
+                                if (newlineIdx > 0 && newlineIdx + 1 < displayedText.length) {
+                                    displayedText.substring(newlineIdx + 1)
+                                } else displayedText
+                            } else displayedText
                             Text(
-                                text = displayedText,
+                                text = renderedBodyText,
                                 color = textColor,
                                 fontSize = messageTextSizeSp.sp,
                                 lineHeight = (messageTextSizeSp + 5f).sp,
@@ -756,25 +855,27 @@ fun TelegramChatBubble(
                             )
                         }
 
-                        // Telegram Embedded Lower-Right Metadata (Timestamp + Checkmarks)
-                        Row(
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .padding(top = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = if (message.status == "sending") "Sending..." else message.timestamp,
-                                fontSize = 10.sp,
-                                color = metaColor
-                            )
-                            if (isMe) {
-                                TelegramStatusTicks(
-                                    status = message.status,
-                                    isOutgoing = true,
-                                    tint = if (message.status == "seen") Color(0xFF34B7F1) else metaColor
+                        // Embedded Lower-Right Metadata (Timestamp + Checkmarks at end of group or urgent states)
+                        if (showMetadata || message.status == "sending" || message.status == "failed" || message.isViewOnce) {
+                            Row(
+                                modifier = Modifier
+                                    .align(Alignment.End)
+                                    .padding(top = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = if (message.status == "sending") "Sending..." else message.timestamp,
+                                    fontSize = 10.sp,
+                                    color = metaColor
                                 )
+                                if (isMe) {
+                                    TelegramStatusTicks(
+                                        status = message.status,
+                                        isOutgoing = true,
+                                        tint = if (message.status == "seen") Color(0xFF34B7F1) else metaColor
+                                    )
+                                }
                             }
                         }
                     }

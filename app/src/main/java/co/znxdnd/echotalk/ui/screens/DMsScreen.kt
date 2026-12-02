@@ -86,16 +86,20 @@ import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.personalization.SmartPersonalizationEngine
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
+import co.znxdnd.echotalk.data.model.UserStoryGroup
 import co.znxdnd.echotalk.data.repository.ChatBackgroundPreset
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.data.repository.StoriesRepository
 import co.znxdnd.echotalk.data.stickers.TelegramGifItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerManager
 import co.znxdnd.echotalk.ui.components.*
 import co.znxdnd.echotalk.utils.ConversationSearchEngine
 import co.znxdnd.echotalk.utils.EchoHapticManager
+import co.znxdnd.echotalk.utils.MessageTimelineUtils
 import co.znxdnd.echotalk.utils.SmartReplyRanker
 import co.znxdnd.echotalk.utils.getCountryFlag
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -193,6 +197,18 @@ fun DMsScreen(
     val liveVoiceLevel by voiceRecorder.liveLevel.collectAsState()
     var dmChatSearchActive by remember(activePartnerId) { mutableStateOf(false) }
     var dmChatSearchQuery by remember(activePartnerId) { mutableStateOf("") }
+
+    // Stories state (Drive + Supabase stories/story_views)
+    val storiesRepository = remember(context) { StoriesRepository.getInstance(context) }
+    val storyGroups by storiesRepository.storyGroups.collectAsState()
+    val pendingCleanupCount by storiesRepository.pendingCleanupCount.collectAsState()
+    var showStoryComposer by remember { mutableStateOf(false) }
+    var activeStoryOwnerId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(currentUser.id, users.size) {
+        storiesRepository.sweepExpiredStories()
+        storiesRepository.refreshStories(users, currentUser)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -396,10 +412,11 @@ fun DMsScreen(
                 previousThreadSize = partnerThread.size
 
                 if (isNearBottom || latest.sender == currentUser.name) {
+                    val targetIdx = (partnerThread.lastIndex + if (hasMoreOlderDms) 1 else 0).coerceAtLeast(0)
                     if (EchoAnimations.isMotionReduced()) {
-                        listState.scrollToItem(partnerThread.size)
+                        listState.scrollToItem(targetIdx)
                     } else {
-                        listState.animateScrollToItem(partnerThread.size)
+                        listState.animateScrollToItem(targetIdx)
                     }
                     unreadWhileScrolledUp = 0
                 } else if (addedCount > 0) {
@@ -423,6 +440,8 @@ fun DMsScreen(
                 .fillMaxSize()
                 .echoScreenBackground()
         ) {
+            var showHeaderOverflowMenu by remember(activePartnerId) { mutableStateOf(false) }
+
             // Slim Borderless Telegram PM Top App Bar
             Column(
                 modifier = Modifier
@@ -449,22 +468,24 @@ fun DMsScreen(
                         if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN)
                         else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                     )
+                    .statusBarsPadding()
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .heightIn(min = 58.dp)
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.weight(1f)
                     ) {
                         IconButton(
                             onClick = { repository.setActivePartner(null) },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(42.dp)
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.ArrowBack,
@@ -504,7 +525,7 @@ fun DMsScreen(
                                 }
                             }
                             val headerDotColor by animateColorAsState(
-                                targetValue = if (activePartner.online) Color(0xFF10B981) else Color(0xFF9CA3AF),
+                                targetValue = if (activePartner.online) Color(0xFF10B981) else MaterialTheme.colorScheme.outline,
                                 animationSpec = tween(220),
                                 label = "HeaderAvatarPresenceColor"
                             )
@@ -526,6 +547,7 @@ fun DMsScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .clickable { onViewProfile(activePartner) }
+                                .padding(start = 2.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -536,12 +558,23 @@ fun DMsScreen(
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
                                 )
                                 if (activePartner.isVerified) {
                                     BlueTickBadge(size = 14.dp)
                                 }
-                                Text(text = getCountryFlag(activePartner.countryCode), fontSize = 12.sp)
+                                val headerFlag = getCountryFlag(activePartner.countryCode)
+                                if (headerFlag.isNotBlank()) {
+                                    Text(
+                                        text = headerFlag,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                             TelegramChatHeaderSubtitle(
                                 isTyping = isPartnerTyping,
@@ -553,57 +586,13 @@ fun DMsScreen(
                         }
                     }
 
-                    // Telegram Top Action Icons
+                    // Compact fixed-width action controls: Audio Call, Video Call, Overflow Menu
+                    val isPartnerBlocked = settings.blockedUsers.contains(activePartner.id)
                     Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        // In-Chat Search Toggle
-                        IconButton(
-                            onClick = {
-                                dmChatSearchActive = !dmChatSearchActive
-                                if (!dmChatSearchActive) dmChatSearchQuery = ""
-                            },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("dm_chat_search_toggle")
-                        ) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = "Search Conversation",
-                                tint = if (dmChatSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        // Translation Toggle
-                        IconButton(
-                            onClick = {
-                                isPageTranslationOn = !isPageTranslationOn
-                                if (isPageTranslationOn && aiService != null) {
-                                    coroutineScope.launch {
-                                        partnerThread.forEach { m ->
-                                            if (!translatedCache.containsKey(m.id)) {
-                                                val translated = aiService.generateQuickReply("Translate to English keeping natural chat tone: ${m.text}")
-                                                translatedCache[m.id] = translated
-                                            }
-                                        }
-                                    }
-                                }
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Translate,
-                                contentDescription = "Page Translation",
-                                tint = if (isPageTranslationOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        // Audio Call (📞)
-                        val isPartnerBlocked = settings.blockedUsers.contains(activePartner.id)
+                        // Audio Call
                         IconButton(
                             onClick = {
                                 if (!isPartnerBlocked) {
@@ -612,7 +601,7 @@ fun DMsScreen(
                             },
                             enabled = !isPartnerBlocked,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(42.dp)
                                 .graphicsLayer { alpha = if (!isPartnerBlocked) 1.0f else 0.4f }
                                 .testTag("dm_audio_call_button")
                         ) {
@@ -620,11 +609,11 @@ fun DMsScreen(
                                 Icons.Default.Phone,
                                 contentDescription = "Audio Call",
                                 tint = if (!isPartnerBlocked) Color(0xFF10B981) else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
-                        // Video Call (📹)
+                        // Video Call
                         IconButton(
                             onClick = {
                                 if (!isPartnerBlocked) {
@@ -633,7 +622,7 @@ fun DMsScreen(
                             },
                             enabled = !isPartnerBlocked,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(42.dp)
                                 .graphicsLayer { alpha = if (!isPartnerBlocked) 1.0f else 0.4f }
                                 .testTag("dm_video_call_button")
                         ) {
@@ -641,47 +630,191 @@ fun DMsScreen(
                                 Icons.Default.Videocam,
                                 contentDescription = "Video Call",
                                 tint = if (!isPartnerBlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
 
-                        // Wallpaper selector
-                        IconButton(
-                            onClick = { showBackgroundDialog = true },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Wallpaper,
-                                contentDescription = "Wallpaper",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        // Overflow Menu
+                        Box {
+                            IconButton(
+                                onClick = { showHeaderOverflowMenu = true },
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .testTag("dm_header_overflow_button")
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = "More chat options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
 
-                        // Accent color selector
-                        IconButton(
-                            onClick = { showAccentPicker = true },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                Icons.Default.Palette,
-                                contentDescription = "Accent",
-                                tint = activeBubbleColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                            DropdownMenu(
+                                expanded = showHeaderOverflowMenu,
+                                onDismissRequest = { showHeaderOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (dmChatSearchActive) "Close search" else "Search in chat",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Search,
+                                            contentDescription = null,
+                                            tint = if (dmChatSearchActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    trailingIcon = if (dmChatSearchActive) {
+                                        {
+                                            Icon(
+                                                Icons.Default.Check,
+                                                contentDescription = "Active",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        dmChatSearchActive = !dmChatSearchActive
+                                        if (!dmChatSearchActive) dmChatSearchQuery = ""
+                                        showHeaderOverflowMenu = false
+                                    },
+                                    modifier = Modifier.testTag("dm_chat_search_toggle")
+                                )
 
-                        // Delete PM Chat (triggers Telegram confirmation dialog)
-                        IconButton(
-                            onClick = { partnerPendingDeletion = activePartner },
-                            modifier = Modifier.size(34.dp).testTag("delete_pm_header_btn")
-                        ) {
-                            Icon(
-                                Icons.Default.DeleteOutline,
-                                contentDescription = "Delete Chat",
-                                tint = Color(0xFFF43F5E),
-                                modifier = Modifier.size(18.dp)
-                            )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Translate",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Translate,
+                                            contentDescription = null,
+                                            tint = if (isPageTranslationOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = if (isPageTranslationOn) "On" else "Off",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isPageTranslationOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                            if (isPageTranslationOn) {
+                                                Icon(
+                                                    Icons.Default.Check,
+                                                    contentDescription = "Translation enabled",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    },
+                                    onClick = {
+                                        isPageTranslationOn = !isPageTranslationOn
+                                        if (isPageTranslationOn && aiService != null) {
+                                            coroutineScope.launch {
+                                                partnerThread.forEach { m ->
+                                                    if (!translatedCache.containsKey(m.id)) {
+                                                        val translated = aiService.generateQuickReply("Translate to English keeping natural chat tone: ${m.text}")
+                                                        translatedCache[m.id] = translated
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        showHeaderOverflowMenu = false
+                                    }
+                                )
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Wallpaper",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Wallpaper,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderOverflowMenu = false
+                                        showBackgroundDialog = true
+                                    }
+                                )
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Accent color",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Palette,
+                                            contentDescription = null,
+                                            tint = activeBubbleColor
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(12.dp)
+                                                .clip(CircleShape)
+                                                .background(activeBubbleColor)
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderOverflowMenu = false
+                                        showAccentPicker = true
+                                    }
+                                )
+
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "Delete chat",
+                                            color = MaterialTheme.colorScheme.error,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.DeleteOutline,
+                                            contentDescription = "Delete Chat",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderOverflowMenu = false
+                                        partnerPendingDeletion = activePartner
+                                    },
+                                    modifier = Modifier.testTag("delete_pm_header_btn")
+                                )
+                            }
                         }
                     }
                 }
@@ -736,9 +869,9 @@ fun DMsScreen(
                                 if (dmChatSearchQuery.isNotEmpty()) dmChatSearchQuery = ""
                                 else dmChatSearchActive = false
                             },
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(40.dp)
                         ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close Search", modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Close Search", modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -970,13 +1103,29 @@ fun DMsScreen(
                     )
                 }
 
-                // Telegram Stream of Chat Messages
+                val displayedMessages = if (dmChatSearchActive && dmChatSearchQuery.isNotBlank()) {
+                    partnerThread.filter {
+                        it.text.contains(dmChatSearchQuery, ignoreCase = true) ||
+                            it.sender.contains(dmChatSearchQuery, ignoreCase = true)
+                    }
+                } else {
+                    partnerThread
+                }
+                val timelineItems = remember(displayedMessages, newMessagesDividerIndex, dmChatSearchQuery) {
+                    MessageTimelineUtils.computeTimelineItems(
+                        messages = displayedMessages,
+                        unreadDividerIndex = if (dmChatSearchQuery.isBlank()) newMessagesDividerIndex else -1
+                    )
+                }
+
+                // Telegram Stream of Grouped Chat Messages with real Calendar Date Dividers
                 LazyColumn(
                     state = listState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 10.dp),
+                    contentPadding = PaddingValues(top = 6.dp, bottom = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (hasMoreOlderDms) {
                         item {
@@ -1003,19 +1152,6 @@ fun DMsScreen(
                                 }
                             }
                         }
-                    }
-
-                    item {
-                        TelegramDateDivider(text = "Today")
-                    }
-
-                    val displayedMessages = if (dmChatSearchActive && dmChatSearchQuery.isNotBlank()) {
-                        partnerThread.filter {
-                            it.text.contains(dmChatSearchQuery, ignoreCase = true) ||
-                                it.sender.contains(dmChatSearchQuery, ignoreCase = true)
-                        }
-                    } else {
-                        partnerThread
                     }
 
                     if (displayedMessages.isEmpty() && !dmChatSearchActive) {
@@ -1062,7 +1198,7 @@ fun DMsScreen(
                                                 text = starter,
                                                 fontSize = 11.sp,
                                                 maxLines = 1,
-                                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     )
@@ -1071,10 +1207,9 @@ fun DMsScreen(
                         }
                     }
 
-                    itemsIndexed(displayedMessages, key = { _, msg -> msg.id }) { index, msg ->
-                        if (index == newMessagesDividerIndex && dmChatSearchQuery.isBlank()) {
-                            ChatNewMessagesDivider()
-                        }
+                    itemsIndexed(timelineItems, key = { _, item -> item.message.id }) { index, item ->
+                        val msg = item.message
+                        val showUnreadHere = index == newMessagesDividerIndex && dmChatSearchQuery.isBlank()
                         val isMe = msg.sender == currentUser.name
                         val isDissolving = dissolvingMessageIds.contains(msg.id)
                         val bubbleColor = if (isMe) activeBubbleColor else MaterialTheme.colorScheme.surfaceVariant
@@ -1082,11 +1217,27 @@ fun DMsScreen(
                             translatedCache[msg.id] ?: msg.text
                         } else msg.text
 
-                        Box(
+                        val itemTopSpacing = when {
+                            index == 0 -> 2.dp
+                            item.dateDividerLabel != null || showUnreadHere -> 6.dp
+                            item.isFirstInGroup -> 10.dp
+                            else -> 2.dp
+                        }
+
+                        Column(
                             modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = itemTopSpacing)
                                 .animateItem()
                                 .viewportFadeIn(key = msg.id, slideOffsetDp = 12f)
                         ) {
+                            item.dateDividerLabel?.let { label ->
+                                TelegramDateDivider(text = label)
+                            }
+                            if (showUnreadHere) {
+                                ChatNewMessagesDivider()
+                            }
+
                             TelegramDustDisintegrator(
                                 isDissolving = isDissolving,
                                 onDissolved = {
@@ -1142,7 +1293,10 @@ fun DMsScreen(
                                             sendErrorMessage = err
                                             confirmationController.show("Something went wrong. Try again.")
                                         }
-                                    }
+                                    },
+                                    isFirstInGroup = item.isFirstInGroup,
+                                    isLastInGroup = item.isLastInGroup,
+                                    showMetadata = item.isLastInGroup
                                 )
                             }
                         }
@@ -1155,10 +1309,11 @@ fun DMsScreen(
                     onClick = {
                         coroutineScope.launch {
                             if (partnerThread.isNotEmpty()) {
+                                val targetIdx = (partnerThread.lastIndex + if (hasMoreOlderDms) 1 else 0).coerceAtLeast(0)
                                 if (EchoAnimations.isMotionReduced()) {
-                                    listState.scrollToItem(partnerThread.size)
+                                    listState.scrollToItem(targetIdx)
                                 } else {
-                                    listState.animateScrollToItem(partnerThread.size)
+                                    listState.animateScrollToItem(targetIdx)
                                 }
                                 unreadWhileScrolledUp = 0
                             }
@@ -1376,11 +1531,9 @@ fun DMsScreen(
                             confirmationController.show("Changes saved.")
                         } else {
                             val trimmedBody = messageText.trim()
-                            val textToSend = if (replyingToMessage != null) {
-                                "Replying to ${replyingToMessage!!.sender}: \"${replyingToMessage!!.text.take(30)}\"\n$trimmedBody"
-                            } else trimmedBody
+                            val replyTarget = replyingToMessage
 
-                            if (!repository.isDuplicateSubmission("dm:${activePartner.id}", textToSend)) {
+                            if (!repository.isDuplicateSubmission("dm:${activePartner.id}", trimmedBody)) {
                                 if (isSendViewOnce) {
                                     co.znxdnd.echotalk.worker.SecurityVaultScanWorker.enqueueScan(
                                         context = context,
@@ -1394,8 +1547,11 @@ fun DMsScreen(
 
                                 val (ok, err) = repository.sendDM(
                                     recipientId = activePartner.id,
-                                    text = textToSend,
-                                    isViewOnce = isSendViewOnce
+                                    text = trimmedBody,
+                                    isViewOnce = isSendViewOnce,
+                                    replyToId = replyTarget?.id,
+                                    replyToSender = replyTarget?.sender,
+                                    replyToText = replyTarget?.text?.take(140)
                                 )
                                 if (ok) {
                                     EchoHapticManager.getInstance(context).performMessageSent(view)
@@ -1407,7 +1563,7 @@ fun DMsScreen(
                                     sendErrorMessage = null
                                 } else {
                                     EchoHapticManager.getInstance(context).performAlertReceived(view)
-                                    val failed = repository.recordFailedDM(activePartner.id, textToSend)
+                                    val failed = repository.recordFailedDM(activePartner.id, trimmedBody)
                                     messageText = ""
                                     personalizationManager.saveDmDraft(activePartner.id, "")
                                     isSendViewOnce = false
@@ -1830,30 +1986,34 @@ fun DMsScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         IconButton(
                             onClick = { showBackgroundDialog = true },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 Icons.Default.Palette,
                                 contentDescription = "Theme",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
 
                         IconButton(
                             onClick = { showFirestoreChatScreen = true },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier
+                                .size(40.dp)
+                                .minimumInteractiveComponentSize()
                         ) {
                             Icon(
                                 Icons.Default.CloudSync,
                                 contentDescription = "Cloud Chats",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -2059,123 +2219,27 @@ fun DMsScreen(
                     }
                 }
 
-                // Telegram Stories / Contacts Avatar Carousel
-                val onlinePartners = acceptedPartners.filter { it.online }
-                if (onlinePartners.isNotEmpty() || acceptedPartners.isNotEmpty()) {
-                    LazyRow(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Current User Story Slot
-                        item {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.width(56.dp)
-                            ) {
-                                Box(modifier = Modifier.size(52.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.primaryContainer),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(currentUser.name.take(1), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(16.dp)
-                                            .clip(CircleShape)
-                                            .background(Color(0xFF229ED9))
-                                            .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                            .align(Alignment.BottomEnd),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text("My Story", fontSize = 10.sp, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                // Real 24h Ephemeral Stories Bar (Your story + active friend stories)
+                StoriesBar(
+                    currentUser = currentUser,
+                    storyGroups = storyGroups,
+                    pendingCleanupCount = pendingCleanupCount,
+                    onCreateStory = { showStoryComposer = true },
+                    onOpenStoryGroup = { group -> activeStoryOwnerId = group.owner.id },
+                    onRetryPendingCleanup = {
+                        coroutineScope.launch {
+                            storiesRepository.sweepExpiredStories()
+                            storiesRepository.refreshStories(users, currentUser)
                         }
+                    },
+                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                )
 
-                        // Online / Recent Contacts
-                        items(acceptedPartners, key = { "carousel_${it.id}" }) { partner ->
-                            val isOnline = partner.online
-                            val carouselDotColor by animateColorAsState(
-                                targetValue = if (isOnline) Color(0xFF10B981) else Color(0xFF9CA3AF),
-                                animationSpec = tween(220),
-                                label = "CarouselPresenceColor_${partner.id}"
-                            )
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .width(56.dp)
-                                    .clickable { repository.setActivePartner(partner.id) }
-                            ) {
-                                Box(modifier = Modifier.size(52.dp)) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(
-                                                if (isOnline) {
-                                                    Modifier.border(
-                                                        width = 2.dp,
-                                                        brush = Brush.sweepGradient(listOf(Color(0xFF229ED9), Color(0xFF8B5CF6), Color(0xFF10B981), Color(0xFF229ED9))),
-                                                        shape = CircleShape
-                                                    )
-                                                } else Modifier
-                                            )
-                                            .padding(if (isOnline) 2.5.dp else 0.dp)
-                                    ) {
-                                        if (partner.avatarUrl.isNotBlank()) {
-                                            AsyncImage(
-                                                model = partner.avatarUrl,
-                                                contentDescription = partner.name,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize().clip(CircleShape)
-                                            )
-                                        } else {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .clip(CircleShape)
-                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(partner.name.take(1), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                            }
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(carouselDotColor)
-                                            .border(2.dp, MaterialTheme.colorScheme.surface, CircleShape)
-                                            .align(Alignment.BottomEnd)
-                                            .semantics {
-                                                contentDescription = if (isOnline) "${partner.name} is online" else "${partner.name} is offline"
-                                            }
-                                            .testTag("contact_carousel_presence_${partner.id}")
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = partner.name.split(" ").firstOrNull() ?: partner.name,
-                                    fontSize = 10.sp,
-                                    maxLines = 1,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Divider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), modifier = Modifier.padding(top = 4.dp))
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.22f),
+                    thickness = 0.5.dp,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
 
                 val dmListSavedScroll = remember { repository.getScrollPosition("tab:dms") }
                 val dmListState = rememberLazyListState(
@@ -2421,44 +2485,41 @@ fun DMsScreen(
                                                 )
                                             }
                                     ) {
+                                        val unreadCount = thread.count { it.sender != currentUser.name && it.status != "seen" }
+                                        val effectiveUnread = if (unreadCount > 0) unreadCount else if (hasUnread) 1 else 0
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
+                                                .heightIn(min = 72.dp)
                                                 .padding(horizontal = 14.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            // 52dp Telegram Avatar with optional pinned primary border
+                                            // 52dp Avatar with subtle online availability indicator
                                             Box(
-                                                modifier = Modifier
-                                                    .size(52.dp)
-                                                    .then(
-                                                        if (isPinned) Modifier
-                                                            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                                                            .padding(2.dp)
-                                                        else Modifier
-                                                    )
+                                                modifier = Modifier.size(52.dp)
                                             ) {
                                                 if (partner.avatarUrl.isNotBlank()) {
                                                     AsyncImage(
                                                         model = partner.avatarUrl,
                                                         contentDescription = partner.name,
                                                         contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(CircleShape)
                                                     )
                                                 } else {
                                                     Box(
                                                         modifier = Modifier
                                                             .fillMaxSize()
                                                             .clip(CircleShape)
-                                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                                                            .background(MaterialTheme.colorScheme.primaryContainer),
                                                         contentAlignment = Alignment.Center
                                                     ) {
                                                         Text(
-                                                            text = partner.name.take(1),
+                                                            text = partner.name.take(1).uppercase(),
                                                             fontSize = 18.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = MaterialTheme.colorScheme.primary
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer
                                                         )
                                                     }
                                                 }
@@ -2484,145 +2545,144 @@ fun DMsScreen(
 
                                             Spacer(modifier = Modifier.width(12.dp))
 
-                                            // Content Block: Title + Subtitle Snippet
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            // Two-line cleanly aligned content: Name + Time baseline, 1-line preview + unread badge
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                // Top baseline: Name / Verified / Request dot / Flag <-> Timestamp
                                                 Row(
+                                                    modifier = Modifier.fillMaxWidth(),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
-                                                    Text(
-                                                        text = partner.name,
-                                                        fontSize = 15.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.onSurface,
-                                                        maxLines = 1
-                                                    )
-                                                    if (partner.isVerified) {
-                                                        BlueTickBadge(size = 14.dp)
+                                                    Row(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = partner.name,
+                                                            fontSize = 15.5.sp,
+                                                            fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.weight(1f, fill = false)
+                                                        )
+                                                        if (partner.isVerified) {
+                                                            BlueTickBadge(size = 14.dp)
+                                                        }
+                                                        if (isRequest) {
+                                                            Text(
+                                                                text = "PM",
+                                                                fontSize = 9.5.sp,
+                                                                fontWeight = FontWeight.SemiBold,
+                                                                color = MaterialTheme.colorScheme.tertiary
+                                                            )
+                                                        }
+                                                        Text(text = getCountryFlag(partner.countryCode), fontSize = 11.sp)
                                                     }
-                                                    Text(text = getCountryFlag(partner.countryCode), fontSize = 11.sp)
 
-                                                    // Visual Indicator: PINNED Micro-Badge
-                                                    if (isPinned) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(6.dp),
-                                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                                            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                                            modifier = Modifier.testTag("pinned_tag_${partner.id}")
-                                                        ) {
-                                                            Row(
-                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                                                                verticalAlignment = Alignment.CenterVertically,
-                                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                                    val displayTimestamp = lastMsg?.timestamp.orEmpty()
+                                                    if (displayTimestamp.isNotEmpty()) {
+                                                        Text(
+                                                            text = displayTimestamp,
+                                                            fontSize = 11.5.sp,
+                                                            color = if (hasUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                            fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Normal,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+
+                                                // Bottom baseline: Status ticks + 1-line preview <-> Single clean pin & unread badge
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        val outgoingStatus = if (isLastFromMe) lastMsg?.status else null
+                                                        if (outgoingStatus != null) {
+                                                            TelegramStatusTicks(
+                                                                status = outgoingStatus,
+                                                                isOutgoing = true,
+                                                                tint = if (outgoingStatus == "seen") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                            )
+                                                        }
+
+                                                        val isPartnerRowTyping = typingParticipants[partner.id] == true
+                                                        val snippetText = when {
+                                                            isPartnerRowTyping -> "typing..."
+                                                            lastMsg == null -> "${partner.country} • @${partner.handle}"
+                                                            lastMsg.isSticker -> "Sticker ${lastMsg.text}"
+                                                            lastMsg.isGif -> "GIF • ${lastMsg.text}"
+                                                            lastMsg.isAudio -> "Voice message (${lastMsg.audioDuration ?: "0:12"})"
+                                                            lastMsg.isViewOnce -> "View Once Photo"
+                                                            lastMsg.isDoodle -> "Doodle Artwork"
+                                                            lastMsg.isChallenge -> "1v1 Challenge"
+                                                            else -> lastMsg.text.replace('\n', ' ')
+                                                        }
+
+                                                        Text(
+                                                            text = snippetText,
+                                                            fontSize = 13.5.sp,
+                                                            color = when {
+                                                                isPartnerRowTyping -> MaterialTheme.colorScheme.primary
+                                                                hasUnread -> MaterialTheme.colorScheme.onSurface
+                                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            fontWeight = if (hasUnread || isPartnerRowTyping) FontWeight.Medium else FontWeight.Normal,
+                                                            fontStyle = if (isPartnerRowTyping) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        if (isPinned) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.PushPin,
+                                                                contentDescription = "Pinned Chat",
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                                modifier = Modifier
+                                                                    .size(14.dp)
+                                                                    .graphicsLayer { rotationZ = 45f }
+                                                                    .testTag("pinned_icon_${partner.id}")
+                                                            )
+                                                        }
+                                                        if (effectiveUnread > 0) {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = MaterialTheme.colorScheme.primary
                                                             ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.PushPin,
-                                                                    contentDescription = "Pinned",
-                                                                    tint = MaterialTheme.colorScheme.primary,
-                                                                    modifier = Modifier
-                                                                        .size(10.dp)
-                                                                        .graphicsLayer { rotationZ = 35f }
-                                                                )
                                                                 Text(
-                                                                    text = "PINNED",
-                                                                    fontSize = 9.sp,
+                                                                    text = if (effectiveUnread > 99) "99+" else "$effectiveUnread",
+                                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                                    fontSize = 11.sp,
                                                                     fontWeight = FontWeight.Bold,
-                                                                    color = MaterialTheme.colorScheme.primary,
-                                                                    letterSpacing = 0.4.sp
+                                                                    modifier = Modifier
+                                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                        .testTag("unread_badge_${partner.id}")
                                                                 )
                                                             }
                                                         }
                                                     }
                                                 }
-
-                                                Spacer(modifier = Modifier.height(3.dp))
-
-                                                // Preview snippet with Telegram checkmarks
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    val outgoingStatus = if (isLastFromMe) lastMsg?.status else null
-                                                    if (outgoingStatus != null) {
-                                                        TelegramStatusTicks(
-                                                            status = outgoingStatus,
-                                                            isOutgoing = true,
-                                                            tint = if (outgoingStatus == "seen") Color(0xFF34B7F1) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                                        )
-                                                    }
-
-                                                    val isPartnerRowTyping = typingParticipants[partner.id] == true
-                                                    val snippetText = when {
-                                                        isPartnerRowTyping -> "typing..."
-                                                        lastMsg == null -> "${partner.country} • @${partner.handle}"
-                                                        lastMsg.isSticker -> "Sticker ${lastMsg.text}"
-                                                        lastMsg.isGif -> "GIF 🎬 ${lastMsg.text}"
-                                                        lastMsg.isAudio -> "🎙️ Voice Note (${lastMsg.audioDuration ?: "0:12"})"
-                                                        lastMsg.isViewOnce -> "🔥 View Once Photo"
-                                                        lastMsg.isDoodle -> "🎨 Doodle Artwork"
-                                                        lastMsg.isChallenge -> "⚔️ 1v1 Challenge"
-                                                        else -> lastMsg.text
-                                                    }
-
-                                                    Text(
-                                                        text = snippetText,
-                                                        fontSize = 13.sp,
-                                                        color = if (isPartnerRowTyping) Color(0xFF2AABEE) else if (hasUnread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                        fontWeight = if (hasUnread || isPartnerRowTyping) FontWeight.SemiBold else FontWeight.Normal,
-                                                        fontStyle = if (isPartnerRowTyping) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
-                                                        maxLines = 1
-                                                    )
-                                                }
-                                            }
-
-                                            // Trailing: Timestamp & Telegram Unread Count Badge & Angled Pin Icon
-                                            Column(
-                                                horizontalAlignment = Alignment.End,
-                                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                val displayTimestamp = lastMsg?.timestamp ?: "12:00"
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    if (isPinned) {
-                                                        Icon(
-                                                            imageVector = Icons.Default.PushPin,
-                                                            contentDescription = "Pinned Chat",
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier
-                                                                .size(13.dp)
-                                                                .graphicsLayer { rotationZ = 45f }
-                                                                .testTag("pinned_icon_${partner.id}")
-                                                        )
-                                                    }
-                                                    Text(
-                                                        text = displayTimestamp,
-                                                        fontSize = 11.sp,
-                                                        color = if (hasUnread) Color(0xFF229ED9) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                                        fontWeight = if (hasUnread) FontWeight.Bold else FontWeight.Normal
-                                                    )
-                                                }
-
-                                                if (hasUnread) {
-                                                    Surface(
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        color = Color(0xFF229ED9)
-                                                    ) {
-                                                        Text(
-                                                            text = "1",
-                                                            color = Color.White,
-                                                            fontSize = 10.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
                                             }
                                         }
 
-                                        Divider(
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f),
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f),
+                                            thickness = 0.5.dp,
                                             modifier = Modifier.padding(start = 78.dp)
                                         )
                                     }
@@ -2681,6 +2741,74 @@ fun DMsScreen(
                     showBackgroundDialog = false
                 },
                 onDismiss = { showBackgroundDialog = false }
+            )
+        }
+
+        // STORY COMPOSER SHEET
+        if (showStoryComposer) {
+            StoryComposerSheet(
+                storiesRepository = storiesRepository,
+                currentUser = currentUser,
+                knownUsers = users,
+                onPosted = {
+                    showStoryComposer = false
+                    confirmationController.show("Story posted.")
+                },
+                onDismiss = { showStoryComposer = false }
+            )
+        }
+
+        // STORY VIEWER DIALOG
+        val openingOwnerId = activeStoryOwnerId
+        if (openingOwnerId != null) {
+            StoryViewerDialog(
+                groups = storyGroups,
+                initialOwnerId = openingOwnerId,
+                currentUser = currentUser,
+                storiesRepository = storiesRepository,
+                canReplyToOwner = { owner ->
+                    val blocked = settings.blockedUsers.contains(owner.id)
+                    val thread = dms[owner.id].orEmpty()
+                    val myConsecutive = thread.takeLastWhile { it.sender == currentUser.name }.size
+                    !blocked && (owner.isFriend || myConsecutive < 3)
+                },
+                replyBlockedReason = { owner ->
+                    val blocked = settings.blockedUsers.contains(owner.id)
+                    val thread = dms[owner.id].orEmpty()
+                    val myConsecutive = thread.takeLastWhile { it.sender == currentUser.name }.size
+                    when {
+                        blocked -> "Unblock ${owner.name} to reply"
+                        !owner.isFriend && myConsecutive >= 3 -> "3-message request limit reached"
+                        else -> null
+                    }
+                },
+                onSendReply = { story, owner, replyText ->
+                    val blocked = settings.blockedUsers.contains(owner.id)
+                    if (blocked) {
+                        Pair(false, "Cannot reply to a blocked user.")
+                    } else {
+                        val preview = story.caption?.take(40).orEmpty().ifBlank { "Story" }
+                        val res = repository.sendDM(
+                            recipientId = owner.id,
+                            text = replyText,
+                            replyToId = story.id,
+                            replyToSender = owner.name,
+                            replyToText = "Story: $preview"
+                        )
+                        if (res.first) {
+                            EchoHapticManager.getInstance(context).performMessageSent(view)
+                            SoundEffectManager.getInstance(context).playSendMessage()
+                        }
+                        res
+                    }
+                },
+                onAddOwnStory = {
+                    activeStoryOwnerId = null
+                    showStoryComposer = true
+                },
+                onDismiss = {
+                    activeStoryOwnerId = null
+                }
             )
         }
 

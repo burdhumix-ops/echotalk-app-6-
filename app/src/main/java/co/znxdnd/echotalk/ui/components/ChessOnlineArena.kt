@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,9 +17,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -63,6 +67,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -112,6 +117,7 @@ private data class OnlinePendingPromo(
     val isWhite: Boolean
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChessOnlineArenaView(
     repository: EchoTalkRepository,
@@ -430,9 +436,11 @@ fun ChessOnlineArenaView(
 
     when (phase) {
         OnlineArenaPhase.LOBBY -> {
+            val joinCodeRequester = remember { BringIntoViewRequester() }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .imePadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -745,7 +753,14 @@ fun ChessOnlineArenaView(
                                 onValueChange = { joinCodeInput = it },
                                 label = { Text("Enter 6-char code or link", fontSize = 11.sp) },
                                 singleLine = true,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .bringIntoViewRequester(joinCodeRequester)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) {
+                                            scope.launch { joinCodeRequester.bringIntoView() }
+                                        }
+                                    }
                             )
                             Button(
                                 onClick = {
@@ -1362,7 +1377,9 @@ fun ChessOnlineArenaView(
                             value = reportReason,
                             onValueChange = { reportReason = it },
                             label = { Text("Describe issue (e.g., stalling, engine)") },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .imePadding()
                         )
                     },
                     confirmButton = {

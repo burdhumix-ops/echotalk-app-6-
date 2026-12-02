@@ -42,10 +42,12 @@ import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
 import co.znxdnd.echotalk.companion.physics.SurfaceShape
 import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.GeminiModel
+import co.znxdnd.echotalk.ui.components.JumpToLatestButton
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
 import co.znxdnd.echotalk.ui.components.MinimalAdaptiveChatPill
 import co.znxdnd.echotalk.ui.components.NavTab
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import kotlinx.coroutines.launch
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
@@ -87,17 +89,34 @@ fun IosChatScreen(
 
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
+    val aiScope = rememberCoroutineScope()
 
-    // Auto-scroll on new messages
+    val isNearBottom by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 2
+            }
+        }
+    }
+
+    // Auto-scroll only when near bottom or user just sent a prompt
     LaunchedEffect(messages.size, messages.lastOrNull()?.text) {
         if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
+            val latest = messages.last()
+            if (isNearBottom || latest.role == "user") {
+                listState.animateScrollToItem(messages.size - 1)
+            }
         }
     }
 
     val isGenerating = uiState is EchoBotUiState.Loading || uiState is EchoBotUiState.Streaming
 
     val floatingBottomClearance = LocalFloatingBottomBarClearance.current
+    val imeBottomInset = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
 
     Column(
         modifier = modifier
@@ -497,6 +516,21 @@ fun IosChatScreen(
                         }
                     }
                 }
+
+                JumpToLatestButton(
+                    visible = !isNearBottom && messages.isNotEmpty(),
+                    unreadCount = 0,
+                    onClick = {
+                        aiScope.launch {
+                            if (messages.isNotEmpty()) {
+                                listState.animateScrollToItem(messages.lastIndex)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 14.dp, bottom = 10.dp)
+                )
             }
         }
 
@@ -589,7 +623,7 @@ fun IosChatScreen(
             pillSurfaceModifier = aiPillPhysicsModifier,
             applyNavigationBarPadding = false,
             applyImePadding = false,
-            bottomExtraPadding = floatingBottomClearance
+            bottomExtraPadding = maxOf(floatingBottomClearance, imeBottomInset)
         )
     }
 }

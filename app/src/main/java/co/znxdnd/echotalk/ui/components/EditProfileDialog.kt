@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -14,6 +15,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -21,6 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -69,7 +73,7 @@ val AUDIO_PRESET_SNIPPETS = listOf(
     "Acoustic Guitar Reverie (5s)"
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun EditProfileDialog(
     currentUser: User,
@@ -156,7 +160,12 @@ fun EditProfileDialog(
                 modifier = Modifier.fillMaxSize(),
                 color = echoScaffoldContainerColor()
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding()
+                        .imePadding()
+                ) {
                     // Header Bar with Live Preview & Save Buttons
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -516,11 +525,18 @@ fun EditProfileDialog(
                                     letterSpacing = 1.sp
                                 )
 
+                                val nameRequester = remember { BringIntoViewRequester() }
+                                val handleRequester = remember { BringIntoViewRequester() }
+                                val bioRequester = remember { BringIntoViewRequester() }
+
                                 OutlinedTextField(
                                     value = name,
                                     onValueChange = { name = it },
                                     label = { Text("Display Name") },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewRequester(nameRequester)
+                                        .onFocusChanged { if (it.isFocused) scope.launch { nameRequester.bringIntoView() } },
                                     shape = RoundedCornerShape(14.dp),
                                     singleLine = true
                                 )
@@ -530,7 +546,10 @@ fun EditProfileDialog(
                                     onValueChange = { handle = it },
                                     label = { Text("Username (@handle)") },
                                     prefix = { Text("@") },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewRequester(handleRequester)
+                                        .onFocusChanged { if (it.isFocused) scope.launch { handleRequester.bringIntoView() } },
                                     shape = RoundedCornerShape(14.dp),
                                     singleLine = true
                                 )
@@ -539,7 +558,10 @@ fun EditProfileDialog(
                                     value = bio,
                                     onValueChange = { bio = it },
                                     label = { Text("Bio (Describe your audio passions & vibe)") },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewRequester(bioRequester)
+                                        .onFocusChanged { if (it.isFocused) scope.launch { bioRequester.bringIntoView() } },
                                     shape = RoundedCornerShape(14.dp),
                                     maxLines = 4
                                 )
@@ -577,15 +599,20 @@ fun EditProfileDialog(
                                 }
 
                                 // Country & Flag
+                                val countryRequester = remember { BringIntoViewRequester() }
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .bringIntoViewRequester(countryRequester),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     OutlinedTextField(
                                         value = country,
                                         onValueChange = { country = it },
                                         label = { Text("Country") },
-                                        modifier = Modifier.weight(2f),
+                                        modifier = Modifier
+                                            .weight(2f)
+                                            .onFocusChanged { if (it.isFocused) scope.launch { countryRequester.bringIntoView() } },
                                         shape = RoundedCornerShape(14.dp),
                                         singleLine = true
                                     )
@@ -595,7 +622,9 @@ fun EditProfileDialog(
                                         onValueChange = { countryCode = it.take(2).uppercase() },
                                         label = { Text("Code (e.g. US)") },
                                         trailingIcon = { Text(getCountryFlag(countryCode), fontSize = 16.sp) },
-                                        modifier = Modifier.weight(1f),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .onFocusChanged { if (it.isFocused) scope.launch { countryRequester.bringIntoView() } },
                                         shape = RoundedCornerShape(14.dp),
                                         singleLine = true
                                     )

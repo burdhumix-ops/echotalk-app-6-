@@ -600,7 +600,7 @@ fun IosMessageInputDock(
         toolsTrayTestTag = "chat_attachment_drawer",
         dockSurfaceModifier = dockPhysicsModifier,
         pillSurfaceModifier = pillPhysicsModifier,
-        applyNavigationBarPadding = true,
+        applyNavigationBarPadding = false,
         applyImePadding = true,
         extraOverlayContent = if (pendingAttachmentUri != null || isRecording) {
             {

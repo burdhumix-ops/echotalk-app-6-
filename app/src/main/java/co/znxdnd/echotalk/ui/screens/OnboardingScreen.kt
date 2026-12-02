@@ -47,6 +47,8 @@ fun OnboardingScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .echoScreenBackground()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
             // Header: Step Progress & Skip button

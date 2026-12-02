@@ -15,13 +15,14 @@ import androidx.compose.ui.unit.dp
 fun AdaptiveContainer(
     modifier: Modifier = Modifier,
     maxWidth: Dp = 720.dp,
+    applyImePadding: Boolean = true,
     contentAlignment: Alignment = Alignment.TopCenter,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .imePadding(),
+            .then(if (applyImePadding) Modifier.imePadding() else Modifier),
         contentAlignment = contentAlignment
     ) {
         Box(

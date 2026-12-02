@@ -6,6 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import co.znxdnd.echotalk.utils.MessageTimelineUtils
+import co.znxdnd.echotalk.ui.components.JumpToLatestButton
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -72,6 +74,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -263,10 +266,47 @@ fun ChatScreen(
         else combinedMessages.filter { it.text.contains(searchQuery, ignoreCase = true) }
     }
 
-    LaunchedEffect(displayedMessages.size) {
-        if (displayedMessages.isNotEmpty()) {
-            listState.animateScrollToItem(displayedMessages.size - 1)
+    val timelineItems = remember(displayedMessages) {
+        MessageTimelineUtils.computeTimelineItems(displayedMessages)
+    }
+
+    val isNearBottom by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val total = layoutInfo.totalItemsCount
+            if (total == 0) true
+            else {
+                val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                lastVisible >= total - 3
+            }
         }
+    }
+
+    var unreadWhileScrolledUp by remember(recipientId) { mutableIntStateOf(0) }
+    var previousMessageCount by remember(recipientId) { mutableIntStateOf(0) }
+    var hasScrolledInitially by remember(recipientId) { mutableStateOf(false) }
+
+    LaunchedEffect(isNearBottom) {
+        if (isNearBottom) unreadWhileScrolledUp = 0
+    }
+
+    LaunchedEffect(displayedMessages.size, searchQuery) {
+        if (displayedMessages.isEmpty()) {
+            previousMessageCount = 0
+            return@LaunchedEffect
+        }
+        val latest = displayedMessages.last()
+        val delta = (displayedMessages.size - previousMessageCount).coerceAtLeast(0)
+        if (!hasScrolledInitially) {
+            listState.scrollToItem(displayedMessages.lastIndex)
+            hasScrolledInitially = true
+        } else if (isNearBottom || latest.sender == currentUser.name) {
+            listState.animateScrollToItem(displayedMessages.lastIndex)
+            unreadWhileScrolledUp = 0
+        } else if (delta > 0 && latest.sender != currentUser.name) {
+            unreadWhileScrolledUp += delta
+        }
+        previousMessageCount = displayedMessages.size
     }
 
     fun sendCurrentMessage() {
@@ -284,11 +324,9 @@ fun ChatScreen(
         }
 
         isSending = true
-        val replyPrefix = replyingToMessage?.let { target ->
-            "Replying to ${target.sender}: \"${target.text.take(28)}\"\n"
-        }.orEmpty()
+        val replyTarget = replyingToMessage
         val outgoingText = if (trimmed.isNotBlank()) {
-            "$replyPrefix$trimmed"
+            trimmed
         } else if (stagedUri != null) {
             if (isViewOnce) "View-Once Photo" else "Photo"
         } else {
@@ -305,7 +343,10 @@ fun ChatScreen(
                 recipientId = recipientId,
                 text = outgoingText,
                 isViewOnce = isViewOnce,
-                mediaUrl = resolvedMediaPath
+                mediaUrl = resolvedMediaPath,
+                replyToId = replyTarget?.id,
+                replyToSender = replyTarget?.sender,
+                replyToText = replyTarget?.text
             )
             isSending = false
             if (ok) {
@@ -814,51 +855,70 @@ fun ChatScreen(
                         .testTag("chat_messages_lazy_column"),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    item(key = "session_header_pill") {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-                            ) {
-                                Text(
-                                    text = "Today • Private Thread",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                                )
+                    itemsIndexed(
+                        items = timelineItems,
+                        key = { index, item ->
+                            item.message.id.ifBlank { "${item.message.timestamp}_${item.message.text.hashCode()}_$index" }
+                        }
+                    ) { _, item ->
+                        val msg = item.message
+                        val isMe = msg.sender == currentUser.name
+
+                        Column(modifier = Modifier.fillMaxWidth().animateItem()) {
+                            if (item.dateDividerLabel != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Text(
+                                            text = item.dateDividerLabel,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
                             }
+
+                            IosChatBubble(
+                                message = msg,
+                                isMe = isMe,
+                                isFirstInGroup = item.isFirstInGroup,
+                                isLastInGroup = item.isLastInGroup,
+                                onLongPress = { selectedMessageForMenu = msg },
+                                onOpenMedia = { lightboxMessage = it },
+                                onOpenViewOnce = { viewOnceMessage = it },
+                                onReactionTap = { emoji ->
+                                    repository.addReactionToDM(recipientId, msg.id, emoji)
+                                }
+                            )
                         }
                     }
-
-                    itemsIndexed(
-                        items = displayedMessages,
-                        key = { index, it -> it.id.ifBlank { "${it.timestamp}_${it.text.hashCode()}_$index" } }
-                    ) { index, msg ->
-                        val isMe = msg.sender == currentUser.name
-                        val prevSame = index > 0 && displayedMessages[index - 1].sender == msg.sender
-                        val nextSame = index < displayedMessages.lastIndex && displayedMessages[index + 1].sender == msg.sender
-
-                        IosChatBubble(
-                            message = msg,
-                            isMe = isMe,
-                            isFirstInGroup = !prevSame,
-                            isLastInGroup = !nextSame,
-                            onLongPress = { selectedMessageForMenu = msg },
-                            onOpenMedia = { lightboxMessage = it },
-                            onOpenViewOnce = { viewOnceMessage = it },
-                            onReactionTap = { emoji ->
-                                repository.addReactionToDM(recipientId, msg.id, emoji)
-                            },
-                            modifier = Modifier.animateItem()
-                        )
-                    }
                 }
+
+                JumpToLatestButton(
+                    visible = !isNearBottom && timelineItems.isNotEmpty(),
+                    unreadCount = unreadWhileScrolledUp,
+                    onClick = {
+                        unreadWhileScrolledUp = 0
+                        coroutineScope.launch {
+                            if (timelineItems.isNotEmpty()) {
+                                listState.animateScrollToItem(timelineItems.lastIndex)
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = 16.dp, bottom = 12.dp)
+                        .testTag("chat_jump_to_latest_button")
+                )
             }
         }
     }

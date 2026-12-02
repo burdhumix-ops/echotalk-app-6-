@@ -99,6 +99,8 @@ fun ProfileSetupScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .echoScreenBackground()
+                .statusBarsPadding()
+                .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
             // Top App Bar

@@ -360,20 +360,26 @@ fun DraggableTextOverlayItem(
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(x = 8.dp, y = (-8).dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF4444))
+                    .offset(x = 14.dp, y = (-14).dp)
+                    .size(48.dp)
                     .clickable { onDelete() }
                     .testTag("photo_editor_delete_text_${overlay.id}"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Delete Text",
-                    tint = Color.White,
-                    modifier = Modifier.size(13.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Delete Text",
+                        tint = Color.White,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     }
@@ -389,6 +395,7 @@ fun TextOverlayInputDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.imePadding(),
         containerColor = Color(0xFF0F172A),
         titleContentColor = Color.White,
         textContentColor = Color.White,
@@ -405,7 +412,7 @@ fun TextOverlayInputDialog(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color.White,
                     unfocusedTextColor = Color.White,
-                    focusedBorderColor = Color(0xFF38BDF8),
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
                     unfocusedBorderColor = Color.White.copy(alpha = 0.25f)
                 )
             )
@@ -416,15 +423,23 @@ fun TextOverlayInputDialog(
                     val clean = draft.trim()
                     if (clean.isNotEmpty()) onConfirm(clean) else onDismiss()
                 },
-                modifier = Modifier.testTag("photo_editor_text_confirm"),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF38BDF8), contentColor = Color.Black)
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("photo_editor_text_confirm"),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White
+                )
             ) {
                 Text("Apply", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.White.copy(alpha = 0.7f))
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Cancel", color = Color.White.copy(alpha = 0.72f))
             }
         }
     )

@@ -1,6 +1,9 @@
 package co.znxdnd.echotalk.ui.components
 
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -9,8 +12,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -29,10 +32,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,10 +60,14 @@ import co.znxdnd.echotalk.companion.physics.SurfaceShape
 import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.ChatMessage
 import co.znxdnd.echotalk.data.model.User
+import co.znxdnd.echotalk.ui.motion.GestureSafetyPhysics
+import co.znxdnd.echotalk.ui.motion.springOverscroll
 import co.znxdnd.echotalk.utils.EchoHapticManager
+import co.znxdnd.echotalk.utils.MessageTimelineUtils
 import co.znxdnd.echotalk.utils.PoliteSoundSynthesizer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
 
@@ -111,24 +124,15 @@ fun PublicGroupChatMessageItem(
     val coroutineScope = rememberCoroutineScope()
 
     var showActionMenu by remember { mutableStateOf(false) }
-    var swipeOffset by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+    val swipeOffsetAnim = remember(message.id) { Animatable(0f) }
+    var rowWidthPx by remember { mutableFloatStateOf(0f) }
+    val replyCommitPx = remember(density) { with(density) { 56.dp.toPx() } }
+    val maxReplyPullPx = remember(density) { with(density) { 82.dp.toPx() } }
+    val edgeGuardPx = remember(density) { with(density) { 24.dp.toPx() } }
     val isMe = message.sender == currentUserName
     val senderColor = remember(message.sender) { getSenderIdentityColor(message.sender) }
-
-    // Swipe-to-reply horizontal gesture physics
-    val draggableState = rememberDraggableState { delta ->
-        val newOffset = (swipeOffset + delta).coerceIn(0f, 120f)
-        swipeOffset = newOffset
-    }
-
-    LaunchedEffect(swipeOffset) {
-        if (swipeOffset >= 80f) {
-            EchoHapticManager.getInstance(context).performTelegramDmContextMenu(view)
-            PoliteSoundSynthesizer.playPopSound()
-            onReply(message)
-            swipeOffset = 0f
-        }
-    }
+    val snapSpring = remember { spring<Float>(dampingRatio = 0.70f, stiffness = Spring.StiffnessMediumLow) }
 
     // Animated highlight flash when user jumps to this message
     val animatedHighlightAlpha by animateColorAsState(
@@ -140,16 +144,68 @@ fun PublicGroupChatMessageItem(
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .onSizeChanged { rowWidthPx = it.width.toFloat() }
             .background(animatedHighlightAlpha)
-            .draggable(
-                state = draggableState,
-                orientation = Orientation.Horizontal,
-                onDragStopped = {
-                    if (swipeOffset < 80f) {
-                        swipeOffset = 0f
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction("Reply") {
+                        onReply(message)
+                        true
+                    }
+                )
+            }
+            .pointerInput(message.id, replyCommitPx, edgeGuardPx) {
+                val slop = maxOf(viewConfiguration.touchSlop, with(density) { 12.dp.toPx() })
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (GestureSafetyPhysics.isWithinEdgeExclusionZone(down.position.x, rowWidthPx, edgeGuardPx)) {
+                        return@awaitEachGesture
+                    }
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var locked = false
+                    var crossedDetent = false
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) break
+                        val delta = change.position - change.previousPosition
+                        totalDx += delta.x
+                        totalDy += delta.y
+                        if (!locked) {
+                            if (GestureSafetyPhysics.shouldCancelForVerticalScroll(totalDx, totalDy, slop)) {
+                                break
+                            }
+                            if (totalDx > 0f && GestureSafetyPhysics.shouldLockHorizontalSwipe(totalDx, totalDy, slop)) {
+                                locked = true
+                                change.consume()
+                                val initialOffset = totalDx.coerceIn(0f, maxReplyPullPx)
+                                coroutineScope.launch { swipeOffsetAnim.snapTo(initialOffset) }
+                            }
+                        } else {
+                            change.consume()
+                            val next = (swipeOffsetAnim.value + delta.x).coerceIn(0f, maxReplyPullPx)
+                            val crossedNow = next >= replyCommitPx
+                            if (crossedNow && !crossedDetent) {
+                                EchoHapticManager.getInstance(context).performPixelClick(view)
+                            }
+                            crossedDetent = crossedNow
+                            coroutineScope.launch { swipeOffsetAnim.snapTo(next) }
+                        }
+                    }
+                    if (locked) {
+                        val committed = swipeOffsetAnim.value >= replyCommitPx
+                        if (committed) {
+                            PoliteSoundSynthesizer.playPopSound()
+                            onReply(message)
+                        }
+                        coroutineScope.launch {
+                            if (EchoAnimations.isMotionReduced()) swipeOffsetAnim.snapTo(0f)
+                            else swipeOffsetAnim.animateTo(0f, animationSpec = snapSpring)
+                        }
                     }
                 }
-            )
+            }
             .combinedClickable(
                 onClick = { showActionMenu = !showActionMenu },
                 onDoubleClick = {
@@ -169,12 +225,18 @@ fun PublicGroupChatMessageItem(
             )
             .testTag("public_msg_${message.id}")
     ) {
+        val currentSwipeOffset = swipeOffsetAnim.value
         // Swipe to reply indicator visible when dragging
-        if (swipeOffset > 10f) {
+        if (currentSwipeOffset > 4f) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterStart)
-                    .offset { IntOffset((swipeOffset * 0.4f).roundToInt(), 0) }
+                    .graphicsLayer {
+                        translationX = currentSwipeOffset * 0.4f
+                        val scale = if (currentSwipeOffset >= replyCommitPx) 1.15f else 0.9f
+                        scaleX = scale
+                        scaleY = scale
+                    }
                     .size(28.dp)
                     .clip(CircleShape)
                     .background(senderColor.copy(alpha = 0.25f)),
@@ -192,7 +254,7 @@ fun PublicGroupChatMessageItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(swipeOffset.roundToInt(), 0) },
+                .graphicsLayer { translationX = currentSwipeOffset },
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.Top
         ) {
@@ -616,21 +678,12 @@ fun PublicGroupChatComposer(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val isAuroraPulse = co.znxdnd.echotalk.ui.theme.ThemeManager.colors.isAuroraPulse
-    var swipeDismissOffset by remember(replyingTo?.id) { mutableFloatStateOf(0f) }
-    val dismissThreshold = 70f
-    val draggableState = rememberDraggableState { delta ->
-        swipeDismissOffset = (swipeDismissOffset + delta).coerceIn(-160f, 160f)
-    }
-
-    LaunchedEffect(swipeDismissOffset) {
-        if (kotlin.math.abs(swipeDismissOffset) >= dismissThreshold) {
-            EchoHapticManager.getInstance(context).performPixelClick(view)
-            PoliteSoundSynthesizer.playPopSound()
-            onCancelReply()
-            swipeDismissOffset = 0f
-        }
-    }
+    val swipeDismissOffsetAnim = remember(replyingTo?.id) { Animatable(0f) }
+    val dismissThresholdPx = remember(density) { with(density) { 64.dp.toPx() } }
+    val maxBannerSwipePx = remember(density) { with(density) { 140.dp.toPx() } }
 
     val roomPhysicsModifier = Modifier
         .registerPhysicsSurface(
@@ -680,19 +733,57 @@ fun PublicGroupChatComposer(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset { IntOffset(swipeDismissOffset.roundToInt(), 0) }
                         .graphicsLayer {
-                            alpha = (1f - (kotlin.math.abs(swipeDismissOffset) / 90f)).coerceIn(0.2f, 1f)
+                            val currentOffset = swipeDismissOffsetAnim.value
+                            translationX = currentOffset
+                            alpha = (1f - (abs(currentOffset) / (maxBannerSwipePx * 0.9f))).coerceIn(0.2f, 1f)
                         }
-                        .draggable(
-                            state = draggableState,
-                            orientation = Orientation.Horizontal,
-                            onDragStopped = {
-                                if (kotlin.math.abs(swipeDismissOffset) < dismissThreshold) {
-                                    swipeDismissOffset = 0f
+                        .pointerInput(replyingTo.id, dismissThresholdPx) {
+                            val slop = viewConfiguration.touchSlop
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var locked = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val delta = change.position - change.previousPosition
+                                    totalDx += delta.x
+                                    totalDy += delta.y
+                                    if (!locked) {
+                                        if (GestureSafetyPhysics.shouldCancelForVerticalScroll(totalDx, totalDy, slop)) {
+                                            break
+                                        }
+                                        if (GestureSafetyPhysics.shouldLockHorizontalSwipe(totalDx, totalDy, slop)) {
+                                            locked = true
+                                            change.consume()
+                                            scope.launch {
+                                                swipeDismissOffsetAnim.snapTo(totalDx.coerceIn(-maxBannerSwipePx, maxBannerSwipePx))
+                                            }
+                                        }
+                                    } else {
+                                        change.consume()
+                                        val next = (swipeDismissOffsetAnim.value + delta.x).coerceIn(-maxBannerSwipePx, maxBannerSwipePx)
+                                        scope.launch { swipeDismissOffsetAnim.snapTo(next) }
+                                    }
+                                }
+                                if (locked) {
+                                    if (abs(swipeDismissOffsetAnim.value) >= dismissThresholdPx) {
+                                        EchoHapticManager.getInstance(context).performPixelClick(view)
+                                        PoliteSoundSynthesizer.playPopSound()
+                                        onCancelReply()
+                                    }
+                                    scope.launch {
+                                        swipeDismissOffsetAnim.animateTo(
+                                            0f,
+                                            animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow)
+                                        )
+                                    }
                                 }
                             }
-                        )
+                        }
                         .clip(RoundedCornerShape(14.dp))
                         .clickable {
                             onTapQuoted?.invoke(replyingTo.id)
@@ -751,7 +842,7 @@ fun PublicGroupChatComposer(
         } else null,
         dockSurfaceModifier = roomPhysicsModifier,
         applyNavigationBarPadding = false,
-        applyImePadding = false,
+        applyImePadding = true,
         modifier = modifier
     )
 }
@@ -920,60 +1011,69 @@ fun PublicGroupChatTimelineView(
                 .fillMaxWidth()
                 .weight(1f)
         ) {
+            val timelineItems = remember(messages, newMessagesDividerIndex) {
+                MessageTimelineUtils.computeTimelineItems(
+                    messages = messages,
+                    unreadDividerIndex = newMessagesDividerIndex
+                )
+            }
+
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .fillMaxSize()
+                    .springOverscroll(
+                        orientation = Orientation.Vertical,
+                        canScroll = { listState.canScrollForward || listState.canScrollBackward }
+                    )
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
-                item {
-                    PublicRoomDateDivider(dateText = "Today")
-                }
-
                 itemsIndexed(
-                    items = messages,
-                    key = { _, msg -> msg.id }
-                ) { index, msg ->
-                    if (index == newMessagesDividerIndex) {
-                        ChatNewMessagesDivider()
-                    }
-                    val isFirstInGroup = index == 0 || messages[index - 1].sender != msg.sender || index == newMessagesDividerIndex
-                    val isLastInGroup = index == messages.lastIndex || messages[index + 1].sender != msg.sender
-
-                    PublicGroupChatMessageItem(
-                        message = msg,
-                        isFirstInGroup = isFirstInGroup,
-                        isLastInGroup = isLastInGroup,
-                        isHighlighted = msg.id == highlightedMessageId,
-                        allMessages = messages,
-                        currentUserName = currentUserName,
-                        onReply = { targetMsg ->
-                            replyingToMessage = targetMsg
-                        },
-                        onReact = { targetMsg, emoji ->
-                            onReactMessage(targetMsg, emoji)
-                        },
-                        onDelete = { targetMsg ->
-                            onDeleteMessage(targetMsg)
-                        },
-                        onJumpToMessage = { targetId ->
-                            val targetIndex = messages.indexOfFirst { it.id == targetId }
-                            if (targetIndex >= 0) {
-                                coroutineScope.launch {
-                                    // Center the original message in the visible viewport (+1 for header item)
-                                    listState.animateScrollToItem(index = targetIndex + 1, scrollOffset = -220)
-                                    highlightedMessageId = targetId
-                                    delay(1600)
-                                    highlightedMessageId = null
+                    items = timelineItems,
+                    key = { _, item -> item.message.id }
+                ) { index, grouped ->
+                    val msg = grouped.message
+                    Column(modifier = Modifier.fillMaxWidth().animateItem()) {
+                        if (grouped.dateDividerLabel != null) {
+                            PublicRoomDateDivider(dateText = grouped.dateDividerLabel)
+                        }
+                        if (index == newMessagesDividerIndex) {
+                            ChatNewMessagesDivider()
+                        }
+                        PublicGroupChatMessageItem(
+                            message = msg,
+                            isFirstInGroup = grouped.isFirstInGroup,
+                            isLastInGroup = grouped.isLastInGroup,
+                            isHighlighted = msg.id == highlightedMessageId,
+                            allMessages = messages,
+                            currentUserName = currentUserName,
+                            onReply = { targetMsg ->
+                                replyingToMessage = targetMsg
+                            },
+                            onReact = { targetMsg, emoji ->
+                                onReactMessage(targetMsg, emoji)
+                            },
+                            onDelete = { targetMsg ->
+                                onDeleteMessage(targetMsg)
+                            },
+                            onJumpToMessage = { targetId ->
+                                val targetIndex = messages.indexOfFirst { it.id == targetId }
+                                if (targetIndex >= 0) {
+                                    coroutineScope.launch {
+                                        listState.animateScrollToItem(index = targetIndex, scrollOffset = -220)
+                                        highlightedMessageId = targetId
+                                        delay(1600)
+                                        highlightedMessageId = null
+                                    }
                                 }
-                            }
-                        },
-                        onCopySuccess = onCopySuccess,
-                        onRetryFailed = { onRetryFailed(msg) },
-                        onSaveMoment = onSaveMoment,
-                        messageTextSizeSp = messageTextSizeSp
-                    )
+                            },
+                            onCopySuccess = onCopySuccess,
+                            onRetryFailed = { onRetryFailed(msg) },
+                            onSaveMoment = onSaveMoment,
+                            messageTextSizeSp = messageTextSizeSp
+                        )
+                    }
                 }
             }
 
@@ -1017,7 +1117,7 @@ fun PublicGroupChatTimelineView(
                 if (targetIndex >= 0) {
                     coroutineScope.launch {
                         // Smoothly animate and center the original quoted message in the viewport
-                        listState.animateScrollToItem(index = targetIndex + 1, scrollOffset = -220)
+                        listState.animateScrollToItem(index = targetIndex, scrollOffset = -220)
                         highlightedMessageId = targetId
                         delay(1600)
                         highlightedMessageId = null

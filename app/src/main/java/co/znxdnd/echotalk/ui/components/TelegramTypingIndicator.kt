@@ -155,7 +155,10 @@ fun TelegramChatHeaderSubtitle(
                     fontSize = 11.5.sp,
                     fontStyle = FontStyle.Italic,
                     fontWeight = FontWeight.Medium,
-                    color = activeColor
+                    color = activeColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                 )
                 TelegramTypingDots(dotColor = activeColor)
             }
@@ -164,6 +167,9 @@ fun TelegramChatHeaderSubtitle(
                 text = if (isOnline) "online" else formatLastSeenLabel(lastSeenAtMillis),
                 fontSize = 11.sp,
                 color = statusColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                 modifier = Modifier.testTag("chat_header_online_status")
             )
         }

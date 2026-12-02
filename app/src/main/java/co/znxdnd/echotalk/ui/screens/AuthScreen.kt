@@ -237,7 +237,6 @@ fun AuthScreen(
                 .echoScreenBackground()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .imePadding()
                 .verticalScroll(scrollState)
                 .padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

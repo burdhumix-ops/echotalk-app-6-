@@ -42,7 +42,7 @@ object SupabaseClientProvider {
     var lastInitError: String? = null
         private set
 
-    private fun buildClient(
+    internal fun buildClient(
         url: String,
         key: String,
         useInMemoryAuthStorage: Boolean
