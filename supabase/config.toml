@@ -27,3 +27,9 @@ verify_jwt = false
 
 [functions.delete-account]
 verify_jwt = true
+
+[functions.vault-image-intake]
+verify_jwt = true
+
+[functions.vault-purge]
+verify_jwt = false

@@ -53,8 +53,12 @@ import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.data.repository.SessionMode
 import co.znxdnd.echotalk.di.DatabaseModule
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
+import androidx.lifecycle.viewmodel.compose.viewModel
 import co.znxdnd.echotalk.ui.components.*
 import co.znxdnd.echotalk.ui.screens.*
+import co.znxdnd.echotalk.ui.screens.vault.VaultCaseScreen
+import co.znxdnd.echotalk.ui.screens.vault.VaultQueueScreen
+import co.znxdnd.echotalk.ui.screens.vault.VaultViewModel
 import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
 import co.znxdnd.echotalk.ui.theme.EchoTalkTheme
 import co.znxdnd.echotalk.ui.theme.ThemeManager
@@ -139,6 +143,7 @@ class MainActivity : ComponentActivity() {
             val activeTheme by repository.theme.collectAsState()
             val currentUser by repository.currentUser.collectAsState()
             val isRoleGatewayUnlocked by repository.isRoleGatewayUnlocked.collectAsState()
+            val safetyReviewerRole by repository.safetyReviewerRole.collectAsState()
             val activeRoomId by repository.activeRoomId.collectAsState()
             val activePartnerId by repository.activePartnerId.collectAsState()
             val users by repository.users.collectAsState()
@@ -157,6 +162,9 @@ class MainActivity : ComponentActivity() {
             var showSettingsDialog by remember { mutableStateOf(false) }
             var showSoundscapeDialog by remember { mutableStateOf(false) }
             var showVaultDialog by remember { mutableStateOf(false) }
+            var showSafetyVaultScreen by remember { mutableStateOf(false) }
+            var activeSafetyCaseId by remember { mutableStateOf<String?>(null) }
+            val safetyVaultViewModel: VaultViewModel = viewModel()
             var showPasscodeDialog by remember { mutableStateOf(false) }
             var showEditProfileDialog by remember { mutableStateOf(false) }
             var showCompanionStudio by remember { mutableStateOf(false) }
@@ -212,6 +220,7 @@ class MainActivity : ComponentActivity() {
                 selectedProfileUser != null ||
                 showEditProfileDialog ||
                 showSoundscapeDialog ||
+                showSafetyVaultScreen ||
                 showVaultDialog ||
                 showPasscodeDialog
 
@@ -219,6 +228,8 @@ class MainActivity : ComponentActivity() {
                 enabled = hasRootOverlay || (!isImmersive && !showSettingsDialog && currentTab != NavTab.DISCOVER)
             ) {
                 when {
+                    activeSafetyCaseId != null -> activeSafetyCaseId = null
+                    showSafetyVaultScreen -> showSafetyVaultScreen = false
                     showUserGuideScreen -> showUserGuideScreen = false
                     showCompanionStudio -> showCompanionStudio = false
                     selectedProfileUser != null -> selectedProfileUser = null
@@ -277,6 +288,8 @@ class MainActivity : ComponentActivity() {
                         showSettingsDialog = false
                         showSoundscapeDialog = false
                         showVaultDialog = false
+                        showSafetyVaultScreen = false
+                        activeSafetyCaseId = null
                         showPasscodeDialog = false
                         showEditProfileDialog = false
                         showCompanionStudio = false
@@ -776,6 +789,7 @@ class MainActivity : ComponentActivity() {
                                 // Non-blocking draggable Living Companion Overlay
                                 val hasBlockingOverlay = showSettingsDialog ||
                                     showSoundscapeDialog ||
+                                    showSafetyVaultScreen ||
                                     showVaultDialog ||
                                     showPasscodeDialog ||
                                     showEditProfileDialog ||
@@ -827,6 +841,7 @@ class MainActivity : ComponentActivity() {
                         repository = repository,
                         onTriggerBackdoor = { showPasscodeDialog = true },
                         onOpenVault = { showVaultDialog = true },
+                        onOpenSafetyVault = { showSafetyVaultScreen = true },
                         onDismiss = { showSettingsDialog = false },
                         onOpenEditProfile = { showEditProfileDialog = true },
                         onReplayOnboarding = {
@@ -867,6 +882,26 @@ class MainActivity : ComponentActivity() {
                         controller = companionController,
                         onDismiss = { showCompanionStudio = false }
                     )
+                }
+
+                if (showSafetyVaultScreen && !safetyReviewerRole.isNullOrBlank()) {
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        val openCaseId = activeSafetyCaseId
+                        if (openCaseId != null) {
+                            VaultCaseScreen(
+                                caseId = openCaseId,
+                                currentUserId = currentUser.id,
+                                onBack = { activeSafetyCaseId = null },
+                                vaultViewModel = safetyVaultViewModel
+                            )
+                        } else {
+                            VaultQueueScreen(
+                                onOpenCase = { caseId -> activeSafetyCaseId = caseId },
+                                onClose = { showSafetyVaultScreen = false },
+                                vaultViewModel = safetyVaultViewModel
+                            )
+                        }
+                    }
                 }
                     }
                 }
@@ -918,6 +953,7 @@ class MainActivity : ComponentActivity() {
                     !showUserGuideScreen &&
                     !showEditProfileDialog &&
                     !showSoundscapeDialog &&
+                    !showSafetyVaultScreen &&
                     !showVaultDialog &&
                     !showPasscodeDialog &&
                     !showCompanionStudio &&

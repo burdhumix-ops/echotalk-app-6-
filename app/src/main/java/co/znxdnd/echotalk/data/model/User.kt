@@ -28,5 +28,6 @@ data class User(
     val verificationSubmittedAt: Long? = null,
     val onboardingCompleted: Boolean = true,
     val profileCompleted: Boolean = true,
-    val lastSeenAtMillis: Long? = null
+    val lastSeenAtMillis: Long? = null,
+    val accountState: String = "active"
 )

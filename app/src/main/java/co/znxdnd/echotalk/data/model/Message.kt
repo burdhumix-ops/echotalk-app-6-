@@ -44,5 +44,8 @@ data class ChatMessage(
     val replyToText: String? = null,
     val userReactions: Map<String, List<String>> = emptyMap(),
     val timestampMillis: Long = 0L,
-    val expiresAtMillis: Long = 0L
+    val expiresAtMillis: Long = 0L,
+    val safetyCaseId: String? = null,
+    val safetyBlurred: Boolean = false,
+    val safetyRemoved: Boolean = false
 )

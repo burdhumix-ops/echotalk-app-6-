@@ -701,40 +701,82 @@ class ExampleRobolectricTest {
   fun `drive manager crud operations for appDataFolder and status indicator`() = runBlocking {
     val context = ApplicationProvider.getApplicationContext<Context>()
     val driveManager = co.znxdnd.echotalk.data.storage.DriveManager.getInstance(context)
+    var storedJson = ""
+    val testClient = okhttp3.OkHttpClient.Builder()
+      .addInterceptor { chain ->
+        val req = chain.request()
+        val url = req.url.toString()
+        val auth = req.header("Authorization") ?: ""
+        assertEquals("Bearer test_access_token_appdata", auth)
+        val jsonMedia = okhttp3.MediaType.Companion.run { "application/json; charset=utf-8".toMediaType() }
+        val responseBody = when {
+          url.contains("/upload/drive/v3/files") && req.method == "POST" -> {
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            val bodyStr = buf.readUtf8()
+            val jsonStart = bodyStr.indexOf("{\"backupVersion\"")
+            val jsonEnd = bodyStr.lastIndexOf('}')
+            storedJson = bodyStr.substring(jsonStart, jsonEnd + 1)
+            """{"id":"drive-crud-file-1","name":"echotalk_chat_history_backup.json","mimeType":"application/json","modifiedTime":"2026-10-28T08:00:00Z"}"""
+          }
+          url.contains("/drive/v3/files") && url.contains("spaces=appDataFolder") -> {
+            if (storedJson.isBlank()) """{"files":[]}"""
+            else """{"files":[{"id":"drive-crud-file-1","name":"echotalk_chat_history_backup.json","mimeType":"application/json","modifiedTime":"2026-10-28T08:00:00Z","size":${storedJson.length}}]}"""
+          }
+          url.contains("/drive/v3/files/drive-crud-file-1") && url.contains("alt=media") -> {
+            storedJson
+          }
+          else -> "{}"
+        }
+        okhttp3.Response.Builder()
+          .request(req)
+          .protocol(okhttp3.Protocol.HTTP_1_1)
+          .code(200)
+          .message("OK")
+          .body(okhttp3.ResponseBody.Companion.run { responseBody.toResponseBody(jsonMedia) })
+          .build()
+      }
+      .build()
 
-    // Configure token
-    driveManager.setAccessToken("test_access_token_appdata")
-    assertTrue(driveManager.isConfigured())
+    driveManager.setHttpClientForTesting(testClient)
+    try {
+      // Configure token
+      driveManager.setAccessToken("test_access_token_appdata")
+      assertTrue(driveManager.isConfigured())
 
-    val payload = DriveBackupPayload(
-      backupVersion = 1,
-      timestamp = System.currentTimeMillis(),
-      lastUpdatedIso = "2026-10-28T08:00:00.000Z",
-      userPreferences = UserPreferencesBackup(themeId = "velvet_rose_gold"),
-      chatHistory = mapOf(
-        "u-chloe" to listOf(
-          ChatMessage(id = "dm-c1", sender = "Chloe Dubois", text = "Testing Drive appDataFolder CRUD", status = "seen")
-        )
-      ),
-      driveFileId = "drive-crud-file-1"
-    )
+      val payload = DriveBackupPayload(
+        backupVersion = 1,
+        timestamp = System.currentTimeMillis(),
+        lastUpdatedIso = "2026-10-28T08:00:00.000Z",
+        userPreferences = UserPreferencesBackup(themeId = "velvet_rose_gold"),
+        chatHistory = mapOf(
+          "u-chloe" to listOf(
+            ChatMessage(id = "dm-c1", sender = "Chloe Dubois", text = "Testing Drive appDataFolder CRUD", status = "seen")
+          )
+        ),
+        driveFileId = "drive-crud-file-1"
+      )
 
-    // Save backup pipeline updates cached payload and status string
-    val saveResult = driveManager.saveBackup(payload)
-    assertTrue(saveResult.isSuccess)
-    assertNotNull(driveManager.cachedPayload.value)
-    assertEquals("drive-crud-file-1", driveManager.cachedPayload.value!!.driveFileId)
+      // Save backup pipeline updates cached payload and status string
+      val saveResult = driveManager.saveBackup(payload)
+      assertTrue("saveBackup failed: ${saveResult.exceptionOrNull()?.stackTraceToString()}", saveResult.isSuccess)
+      assertNotNull(driveManager.cachedPayload.value)
+      assertEquals("drive-crud-file-1", driveManager.cachedPayload.value!!.driveFileId)
 
-    // Status indicator verification
-    val statusText = driveManager.lastBackupStatus.value
-    assertTrue(statusText.startsWith("Last backed up to Google Drive:"))
+      // Status indicator verification
+      val statusText = driveManager.lastBackupStatus.value
+      assertTrue(statusText.startsWith("Last backed up to Google Drive:"))
 
-    // Fetch latest backup pipeline retrieves cached or remote
-    val fetchResult = driveManager.fetchLatestBackup()
-    assertTrue(fetchResult.isSuccess)
-    val fetchedPayload = fetchResult.getOrNull()
-    assertNotNull(fetchedPayload)
-    assertEquals(1, fetchedPayload!!.chatHistory["u-chloe"]?.size)
+      // Fetch latest backup pipeline retrieves remote appDataFolder payload
+      val fetchResult = driveManager.fetchLatestBackup()
+      assertTrue("fetchLatestBackup failed: ${fetchResult.exceptionOrNull()?.stackTraceToString()}", fetchResult.isSuccess)
+      val fetchedPayload = fetchResult.getOrNull()
+      assertNotNull(fetchedPayload)
+      assertEquals(1, fetchedPayload!!.chatHistory["u-chloe"]?.size)
+    } finally {
+      driveManager.setHttpClientForTesting(null)
+      driveManager.clearSessionToken()
+    }
   }
 
   @Test

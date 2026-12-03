@@ -36,8 +36,15 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import android.util.Base64
+import co.znxdnd.echotalk.auth.AuthConstants
+import co.znxdnd.echotalk.ui.screens.vault.ImageIntakeResult
+import co.znxdnd.echotalk.ui.screens.vault.VaultCaseDetail
+import co.znxdnd.echotalk.ui.screens.vault.VaultListResponse
+import co.znxdnd.echotalk.ui.screens.vault.VaultRevealResult
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -45,7 +52,9 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.File
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Supabase Free-Tier Backend Repository.
@@ -439,6 +448,14 @@ class SupabaseSocialRepository private constructor() {
                 .decodeAs<Boolean>()
             Result.success(reactivated)
         } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            if (msg.contains("unavailable", ignoreCase = true) ||
+                msg.contains("42501", ignoreCase = true) ||
+                msg.contains("disabled", ignoreCase = true) ||
+                msg.contains("blocked", ignoreCase = true)
+            ) {
+                return@withContext Result.failure(SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE, e))
+            }
             Log.w(TAG, "Reactivate profile RPC check skipped: ${e.message}")
             Result.success(false)
         }
@@ -822,6 +839,10 @@ class SupabaseSocialRepository private constructor() {
         text: String,
         isAudio: Boolean = false,
         duration: String? = null,
+        isDoodle: Boolean = false,
+        mediaUrl: String? = null,
+        safetyCaseId: String? = null,
+        safetyBlurred: Boolean = false,
         replyToId: String? = null,
         replyToSender: String? = null,
         replyToText: String? = null
@@ -831,17 +852,25 @@ class SupabaseSocialRepository private constructor() {
         val uid = currentUid()
             ?: return@withContext Result.failure(IllegalStateException("Sign in required to post in rooms"))
         ResilienceGuardian.executeSupabaseCall("sendRoomMessage", maxTransientRetries = 1) {
+            val msgType = when {
+                isAudio -> "audio"
+                isDoodle || !mediaUrl.isNullOrBlank() -> "image"
+                else -> "text"
+            }
             val dto = RoomMessageDto(
                 clientMsgId = clientMsgId,
                 roomId = roomId,
                 senderId = uid,
                 senderName = senderName,
                 content = text,
-                messageType = if (isAudio) "audio" else "text",
+                messageType = msgType,
+                mediaUrl = mediaUrl,
                 audioDuration = duration,
                 replyToId = replyToId?.takeIf { isUuid(it) },
                 replyToSender = replyToSender,
-                replyToText = replyToText
+                replyToText = replyToText,
+                safetyCaseId = safetyCaseId?.takeIf { isUuid(it) },
+                safetyBlurred = safetyBlurred
             )
             val inserted = client.postgrest.from("room_messages")
                 .upsert(dto) {
@@ -849,6 +878,9 @@ class SupabaseSocialRepository private constructor() {
                     select()
                 }
                 .decodeSingle<RoomMessageDto>()
+            if (!safetyCaseId.isNullOrBlank() && !inserted.id.isNullOrBlank()) {
+                linkSafetyCaseMessage(safetyCaseId, inserted.id)
+            }
             inserted.toDomain()
         }
     }
@@ -1133,7 +1165,9 @@ class SupabaseSocialRepository private constructor() {
                 viewed = message.viewed,
                 isForwarded = message.isForwarded,
                 forwardedFrom = message.forwardedFrom,
-                deliveryStatus = "sent"
+                deliveryStatus = "sent",
+                safetyCaseId = message.safetyCaseId?.takeIf { isUuid(it) },
+                safetyBlurred = message.safetyBlurred
             )
             val saved = client.postgrest.from("direct_messages")
                 .upsert(dto) {
@@ -1141,6 +1175,10 @@ class SupabaseSocialRepository private constructor() {
                     select()
                 }
                 .decodeSingle<DirectMessageDto>()
+
+            if (!message.safetyCaseId.isNullOrBlank() && !saved.id.isNullOrBlank()) {
+                linkSafetyCaseMessage(message.safetyCaseId, saved.id)
+            }
 
             val domainMsg = saved.toDomain()
             dispatchPushNotification(
@@ -1569,6 +1607,343 @@ class SupabaseSocialRepository private constructor() {
         awaitClose {
             collectorJob.cancel()
             ioScope.launch { runCatching { ch.unsubscribe() } }
+        }
+    }
+
+    // =========================================================================
+    // 8. ECHOTALKS SAFETY VAULT (ACCOUNT STATES, IMAGE INTAKE, REPORTS, REVIEW)
+    // =========================================================================
+
+    suspend fun checkMyAccountState(): Result<String> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.success("active")
+        currentUid() ?: return@withContext Result.success("active")
+        return@withContext try {
+            val raw = client.postgrest.rpc(function = "check_my_account_state")
+                .data
+                .trim()
+                .trim('"')
+                .ifBlank { "active" }
+            Result.success(raw)
+        } catch (e: Exception) {
+            Log.w(TAG, "Account state check warning: ${e.message}")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchSafetyReviewerRole(): Result<String?> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.success(null)
+        currentUid() ?: return@withContext Result.success(null)
+        return@withContext try {
+            val raw = client.postgrest.rpc(function = "vault_current_reviewer_role")
+                .data
+                .trim()
+                .trim('"')
+            val role = raw.takeIf { it.isNotBlank() && it != "null" }
+            Result.success(role)
+        } catch (e: Exception) {
+            Log.w(TAG, "Reviewer role lookup skipped: ${e.message}")
+            Result.success(null)
+        }
+    }
+
+    suspend fun linkSafetyCaseMessage(caseId: String, messageId: String) {
+        val client = SupabaseClientProvider.getClientOrNull() ?: return
+        if (!isUuid(caseId) || !isUuid(messageId)) return
+        runCatching {
+            client.postgrest.rpc(
+                function = "vault_link_case_message",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                    put("p_message_id", messageId)
+                }
+            )
+        }
+    }
+
+    suspend fun resolveProfileIdByHandleOrName(query: String): String? = withContext(Dispatchers.IO) {
+        val clean = query.trim().removePrefix("@").lowercase()
+        if (clean.isBlank()) return@withContext null
+        if (isUuid(clean)) return@withContext clean
+        val client = SupabaseClientProvider.getClientOrNull() ?: return@withContext null
+        return@withContext runCatching {
+            client.postgrest.from("profiles")
+                .select {
+                    filter { eq("username", clean) }
+                    limit(1)
+                }
+                .decodeSingleOrNull<ProfileDto>()
+                ?.id
+        }.getOrNull()
+    }
+
+    suspend fun uploadChatImageWithSafetyIntake(
+        context: Context,
+        localPathOrUri: String,
+        sourceKind: String,
+        partnerId: String? = null,
+        roomId: String? = null
+    ): Result<ImageIntakeResult> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Sign in required."))
+
+        val resolvedUri = if (localPathOrUri.startsWith("/")) {
+            Uri.fromFile(File(localPathOrUri))
+        } else {
+            Uri.parse(localPathOrUri)
+        }
+        val compressed = ImageCompressor.compressUri(context, resolvedUri)
+            .getOrElse { return@withContext Result.failure(it) }
+
+        val convId = if (sourceKind == "dm" && !partnerId.isNullOrBlank()) {
+            getOrCreateConversationId(partnerId).getOrNull()?.takeIf { isUuid(it) }
+        } else null
+
+        val b64 = Base64.encodeToString(compressed.bytes, Base64.NO_WRAP)
+        return@withContext try {
+            val response = client.functions.invoke(
+                function = SupabaseConfig.EDGE_FN_VAULT_IMAGE_INTAKE,
+                body = buildJsonObject {
+                    put("bytes_base64", b64)
+                    put("mime_type", compressed.mimeType)
+                    put("source_kind", sourceKind)
+                    if (convId != null) put("conversation_id", convId) else put("conversation_id", JsonNull)
+                    if (!roomId.isNullOrBlank()) put("room_id", roomId) else put("room_id", JsonNull)
+                }
+            )
+            val bodyText = response.bodyAsText()
+            if (!response.status.isSuccess()) {
+                val err = runCatching {
+                    SupabaseClientProvider.json.parseToJsonElement(bodyText)
+                        .jsonObject["error"]?.jsonPrimitive?.contentOrNull
+                }.getOrNull() ?: "Safety image check failed (${response.status.value})."
+                return@withContext Result.failure(IllegalStateException(err))
+            }
+
+            val parsed = SupabaseClientProvider.json.decodeFromString(
+                ImageIntakeResult.serializer(),
+                bodyText
+            )
+
+            // Rule 7 CSAM block: never store copy anywhere, delete any temporary local render, block delivery
+            if (parsed.blocked) {
+                if (localPathOrUri.startsWith("/")) {
+                    runCatching { File(localPathOrUri).delete() }
+                }
+                return@withContext Result.success(parsed)
+            }
+
+            // Classifier not configured (missing IMAGE_VENDOR secret): do nothing & allow direct upload
+            if (parsed.decision == "unconfigured" || parsed.mediaUrl.isNullOrBlank()) {
+                val objectPath = "$uid/chat_${System.currentTimeMillis()}.${compressed.extension}"
+                val bucket = client.storage.from(SupabaseConfig.STORAGE_BUCKET_PROFILE_IMAGES)
+                bucket.upload(objectPath, compressed.bytes) {
+                    upsert = true
+                }
+                return@withContext Result.success(
+                    parsed.copy(
+                        mediaUrl = bucket.publicUrl(objectPath),
+                        storagePath = objectPath,
+                        blurred = false,
+                        blocked = false
+                    )
+                )
+            }
+
+            Result.success(parsed)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitSafetyReport(
+        subjectUserId: String,
+        reasonCode: String,
+        itemKind: String = "text",
+        itemRef: String = "",
+        itemText: String = "",
+        contextKind: String = "profile",
+        messageId: String? = null,
+        partnerId: String? = null,
+        roomId: String? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Sign in required to submit a report."))
+        if (!isUuid(subjectUserId)) {
+            return@withContext Result.failure(IllegalArgumentException("Valid member profile is required."))
+        }
+
+        val convId = if (contextKind == "dm" && !partnerId.isNullOrBlank()) {
+            getOrCreateConversationId(partnerId).getOrNull()?.takeIf { isUuid(it) }
+        } else null
+
+        ResilienceGuardian.executeSupabaseCall("submitSafetyReport", maxTransientRetries = 1) {
+            client.postgrest.rpc(
+                function = "vault_submit_report",
+                parameters = buildJsonObject {
+                    put("p_subject_user_id", subjectUserId)
+                    put("p_reason_code", reasonCode)
+                    put("p_item_kind", itemKind)
+                    put("p_item_ref", itemRef)
+                    put("p_item_text", itemText.take(1000))
+                    put("p_context_kind", contextKind)
+                    if (isUuid(messageId)) put("p_message_id", messageId) else put("p_message_id", JsonNull)
+                    if (convId != null) put("p_conversation_id", convId) else put("p_conversation_id", JsonNull)
+                    if (!roomId.isNullOrBlank()) put("p_room_id", roomId) else put("p_room_id", JsonNull)
+                }
+            ).data.trim().trim('"')
+        }
+    }
+
+    suspend fun vaultListCases(
+        status: String? = "pending",
+        category: String? = null,
+        page: Int = 0
+    ): Result<VaultListResponse> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultListCases", maxTransientRetries = 1) {
+            client.postgrest.rpc(
+                function = "vault_list_cases",
+                parameters = buildJsonObject {
+                    if (!status.isNullOrBlank()) put("p_status", status) else put("p_status", JsonNull)
+                    if (!category.isNullOrBlank()) put("p_category", category) else put("p_category", JsonNull)
+                    put("p_page", page)
+                }
+            ).decodeAs<VaultListResponse>()
+        }
+    }
+
+    suspend fun vaultGetCase(caseId: String): Result<VaultCaseDetail> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultGetCase", maxTransientRetries = 1) {
+            client.postgrest.rpc(
+                function = "vault_get_case",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                }
+            ).decodeAs<VaultCaseDetail>()
+        }
+    }
+
+    suspend fun vaultRevealItem(caseId: String): Result<VaultRevealResult> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultRevealItem", maxTransientRetries = 0) {
+            val base = client.postgrest.rpc(
+                function = "vault_reveal_item",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                }
+            ).decodeAs<VaultRevealResult>()
+
+            val signedUrl = when {
+                !base.vaultMediaPath.isNullOrBlank() -> {
+                    runCatching {
+                        client.storage.from(SupabaseConfig.STORAGE_BUCKET_REVIEW_VAULT)
+                            .createSignedUrl(path = base.vaultMediaPath, expiresIn = 120.seconds)
+                    }.getOrNull()
+                }
+                base.itemRef.startsWith("http://") || base.itemRef.startsWith("https://") -> base.itemRef
+                base.itemKind == "image" && base.itemRef.isNotBlank() && !base.itemRef.startsWith("[") -> {
+                    runCatching {
+                        client.storage.from(SupabaseConfig.STORAGE_BUCKET_PROFILE_IMAGES)
+                            .publicUrl(base.itemRef)
+                    }.getOrNull()
+                }
+                else -> null
+            }
+            base.copy(signedMediaUrl = signedUrl)
+        }
+    }
+
+    suspend fun vaultDecide(
+        caseId: String,
+        action: String,
+        reasonCode: String,
+        note: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultDecide", maxTransientRetries = 0) {
+            client.postgrest.rpc(
+                function = "vault_decide",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                    put("p_action", action)
+                    put("p_reason_code", reasonCode)
+                    put("p_note", note)
+                }
+            )
+            Unit
+        }
+    }
+
+    suspend fun vaultRequestBlock(
+        caseId: String,
+        reasonCode: String,
+        note: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultRequestBlock", maxTransientRetries = 0) {
+            client.postgrest.rpc(
+                function = "vault_request_block",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                    put("p_reason_code", reasonCode)
+                    put("p_note", note)
+                }
+            )
+            Unit
+        }
+    }
+
+    suspend fun vaultApproveBlock(
+        caseId: String,
+        note: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultApproveBlock", maxTransientRetries = 0) {
+            client.postgrest.rpc(
+                function = "vault_approve_block",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                    put("p_note", note)
+                }
+            )
+            Unit
+        }
+    }
+
+    suspend fun vaultReverseDisable(
+        caseId: String,
+        note: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("vaultReverseDisable", maxTransientRetries = 0) {
+            client.postgrest.rpc(
+                function = "vault_reverse_disable",
+                parameters = buildJsonObject {
+                    put("p_case_id", caseId)
+                    put("p_note", note)
+                }
+            )
+            Unit
         }
     }
 

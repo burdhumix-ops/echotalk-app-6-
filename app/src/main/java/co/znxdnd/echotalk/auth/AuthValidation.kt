@@ -8,6 +8,7 @@ object AuthConstants {
     const val GENERIC_INVALID_CREDENTIALS = "Wrong username/email or password"
     const val FORGOT_PASSWORD_GENERIC_MESSAGE = "If an account exists, we sent an email"
     const val OFFLINE_ERROR_MESSAGE = "You're offline. Check your connection and try again."
+    const val ACCOUNT_UNAVAILABLE_MESSAGE = "This account is unavailable. Contact support."
     const val MIN_SIGNUP_PASSWORD_LENGTH = 8
     const val MAX_FAILED_SIGNIN_ATTEMPTS = 5
     const val CLIENT_COOLDOWN_MS = 30_000L

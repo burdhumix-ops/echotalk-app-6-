@@ -29,6 +29,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -115,6 +116,7 @@ fun PublicGroupChatMessageItem(
     onCopySuccess: () -> Unit = {},
     onRetryFailed: () -> Unit = {},
     onSaveMoment: ((ChatMessage) -> Unit)? = null,
+    onReportMessage: ((ChatMessage) -> Unit)? = null,
     messageTextSizeSp: Float = 13.5f,
     modifier: Modifier = Modifier
 ) {
@@ -412,16 +414,44 @@ fun PublicGroupChatMessageItem(
                         )
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                        if (message.isDoodle && !message.mediaUrl.isNullOrBlank()) {
-                            AsyncImage(
-                                model = message.mediaUrl,
-                                contentDescription = message.text.ifBlank { "Shared room doodle artwork" },
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        if (message.safetyRemoved) {
+                            Text(
+                                text = "[Media removed by Safety Review]",
+                                fontSize = messageTextSizeSp.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("room_safety_removed_text")
+                            )
+                        } else if ((message.isDoodle || !message.mediaUrl.isNullOrBlank()) && !message.mediaUrl.isNullOrBlank()) {
+                            var recipientRevealedRoomMedia by remember(message.id) { mutableStateOf(false) }
+                            val shouldBlurRoomMedia = message.safetyBlurred && !isMe && !recipientRevealedRoomMedia
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 180.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
+                                    .heightIn(min = 120.dp, max = 180.dp)
+                                    .clip(RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AsyncImage(
+                                    model = if (message.mediaUrl.startsWith("/")) java.io.File(message.mediaUrl) else message.mediaUrl,
+                                    contentDescription = message.text.ifBlank { "Shared room media" },
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = if (shouldBlurRoomMedia) {
+                                        Modifier.fillMaxSize().blur(24.dp)
+                                    } else {
+                                        Modifier.fillMaxSize()
+                                    }
+                                )
+                                if (shouldBlurRoomMedia) {
+                                    Button(
+                                        onClick = { recipientRevealedRoomMedia = true },
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("room_safety_view_button")
+                                    ) {
+                                        Text("View")
+                                    }
+                                }
+                            }
                             Spacer(modifier = Modifier.height(4.dp))
                         }
                         if (message.isChallenge && message.challengeData != null) {
@@ -653,6 +683,12 @@ fun PublicGroupChatMessageItem(
             onSaveMoment = onSaveMoment?.let { saveCb ->
                 { saveCb(message) }
             },
+            onReport = if (!isMe && onReportMessage != null) {
+                {
+                    showActionMenu = false
+                    onReportMessage(message)
+                }
+            } else null,
             onDismiss = {
                 showActionMenu = false
             }
@@ -923,6 +959,7 @@ fun PublicGroupChatTimelineView(
     onRetryFailed: (ChatMessage) -> Unit = {},
     onOpenDoodle: (() -> Unit)? = null,
     onSaveMoment: ((ChatMessage) -> Unit)? = null,
+    onReportMessage: ((ChatMessage) -> Unit)? = null,
     messageTextSizeSp: Float = 13.5f,
     modifier: Modifier = Modifier
 ) {
@@ -1071,6 +1108,7 @@ fun PublicGroupChatTimelineView(
                             onCopySuccess = onCopySuccess,
                             onRetryFailed = { onRetryFailed(msg) },
                             onSaveMoment = onSaveMoment,
+                            onReportMessage = onReportMessage,
                             messageTextSizeSp = messageTextSizeSp
                         )
                     }

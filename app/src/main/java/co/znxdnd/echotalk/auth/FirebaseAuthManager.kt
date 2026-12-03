@@ -183,15 +183,29 @@ class FirebaseAuthManager private constructor(private val context: Context) {
             ?: _currentUser.value?.uid
     }
 
-    private suspend fun checkAndRecordReactivationIfConfigured() {
+    private suspend fun checkAndRecordReactivationIfConfigured(): Result<Unit> {
         if (!isRobolectricEnvironment() && SupabaseConfig.isConfigured) {
-            val reactivated = SupabaseSocialRepository.getInstance()
-                .reactivateOwnProfileIfDeactivated()
-                .getOrDefault(false)
-            if (reactivated) {
+            val socialRepo = SupabaseSocialRepository.getInstance()
+            val stateCheck = socialRepo.checkMyAccountState().getOrNull()
+            if (stateCheck == "disabled_under_review" || stateCheck == "permanently_blocked") {
+                performFullLogout(clearUserLocalData = false)
+                _authError.value = AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE
+                return Result.failure(SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE))
+            }
+            val reactivateRes = socialRepo.reactivateOwnProfileIfDeactivated()
+            if (reactivateRes.isFailure) {
+                val err = reactivateRes.exceptionOrNull()
+                if (err?.message?.contains("unavailable", ignoreCase = true) == true) {
+                    performFullLogout(clearUserLocalData = false)
+                    _authError.value = AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE
+                    return Result.failure(SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE, err))
+                }
+            }
+            if (reactivateRes.getOrDefault(false)) {
                 _wasReactivatedOnSignIn.value = true
             }
         }
+        return Result.success(Unit)
     }
 
     /**
@@ -249,9 +263,6 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                 val email = googleIdTokenCredential.id
                 val displayName = googleIdTokenCredential.displayName
 
-                // Pass token to DriveManager for optional private appDataFolder backup
-                DriveManager.getInstance(context).setAccessToken(token)
-
                 if (SupabaseConfig.isConfigured) {
                     val supaResult = supabaseAuth.signInWithGoogleIdToken(
                         idToken = token,
@@ -299,7 +310,16 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                     ),
                     firebaseUid = _currentUser.value?.uid
                 )
-                checkAndRecordReactivationIfConfigured()
+                val reactivationGate = checkAndRecordReactivationIfConfigured()
+                if (reactivationGate.isFailure) {
+                    return@withContext Result.failure(
+                        reactivationGate.exceptionOrNull() ?: SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE)
+                    )
+                }
+                if (!isRobolectricEnvironment()) {
+                    // Opportunistically refresh an existing drive.appdata OAuth grant silently (never passes ID token).
+                    runCatching { DriveManager.getInstance(context).getAccessTokenSilently() }
+                }
 
                 onRestorePromptNeeded?.invoke(true)
                 Log.i(TAG, "Google Sign-In successful for uid=$canonicalUid")
@@ -367,8 +387,14 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                                     ),
                                     firebaseUid = _currentUser.value?.uid
                                 )
-                                checkAndRecordReactivationIfConfigured()
-                                Result.success(supaUser.id)
+                                val reactivationGate = checkAndRecordReactivationIfConfigured()
+                                if (reactivationGate.isFailure) {
+                                    Result.failure(
+                                        reactivationGate.exceptionOrNull() ?: SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE)
+                                    )
+                                } else {
+                                    Result.success(supaUser.id)
+                                }
                             },
                             onFailure = { e ->
                                 val msg = parseAuthErrorMessage(e)
@@ -441,8 +467,14 @@ class FirebaseAuthManager private constructor(private val context: Context) {
                             ),
                             firebaseUid = _currentUser.value?.uid
                         )
-                        checkAndRecordReactivationIfConfigured()
-                        Result.success(_currentUser.value)
+                        val reactivationGate = checkAndRecordReactivationIfConfigured()
+                        if (reactivationGate.isFailure) {
+                            Result.failure(
+                                reactivationGate.exceptionOrNull() ?: SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE)
+                            )
+                        } else {
+                            Result.success(_currentUser.value)
+                        }
                     },
                     onFailure = { e ->
                         val msg = parseAuthErrorMessage(e)
@@ -856,8 +888,14 @@ class FirebaseAuthManager private constructor(private val context: Context) {
             }
         }
 
-        // 5. Clear in-memory repository state & Drive token
-        runCatching { DriveManager.getInstance(appContext).setAccessToken(null) }
+        // 5. Clear in-memory repository state & Drive OAuth tokens (appDataFolder + Stories drive.file)
+        runCatching { DriveManager.getInstance(appContext).clearSessionToken() }
+        runCatching {
+            val storiesDrive = co.znxdnd.echotalk.data.repository.StoriesRepository.getInstance(appContext).driveClient
+            if (storiesDrive is co.znxdnd.echotalk.data.storage.StoriesDriveClient) {
+                storiesDrive.clearSessionToken()
+            }
+        }
         runCatching { EchoTalkRepository.getInstance().clearSessionOnLogout() }
 
         // 6. Clear signed-in user's local data (Room messages/queue/cache, per-user activity)
@@ -1062,7 +1100,13 @@ class FirebaseAuthManager private constructor(private val context: Context) {
     }
 
     private fun clearLocalAndRealtimeSessionState() {
-        DriveManager.getInstance(context).setAccessToken(null)
+        DriveManager.getInstance(context).clearSessionToken()
+        runCatching {
+            val storiesDrive = co.znxdnd.echotalk.data.repository.StoriesRepository.getInstance(context).driveClient
+            if (storiesDrive is co.znxdnd.echotalk.data.storage.StoriesDriveClient) {
+                storiesDrive.clearSessionToken()
+            }
+        }
         EchoTalkRepository.getInstance().clearSessionOnLogout()
         runCatching {
             val callCtrl = co.znxdnd.echotalk.calling.CallController.getInstance()

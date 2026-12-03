@@ -376,8 +376,11 @@ fun StoryViewerDialog(
             }
 
             // Story Media Content + Tap/Hold Gesture Overlay
-            val mediaUrl = remember(currentStory.driveFileId) {
-                GoogleDriveConfig.buildDriveMediaUrl(currentStory.driveFileId)
+            val mediaUrl = remember(currentStory.driveFileId, currentGroup.isCurrentUser) {
+                GoogleDriveConfig.buildDriveMediaUrl(
+                    fileId = currentStory.driveFileId,
+                    usePublicExportFallback = !currentGroup.isCurrentUser && !GoogleDriveConfig.hasApiKey
+                )
             }
 
             Box(

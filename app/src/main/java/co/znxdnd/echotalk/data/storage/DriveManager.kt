@@ -1,12 +1,19 @@
 package co.znxdnd.echotalk.data.storage
 
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
 import android.util.Log
 import co.znxdnd.echotalk.data.model.ChatMessage
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,10 +21,12 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 data class DriveFileMetadata(
     val id: String,
@@ -27,19 +36,26 @@ data class DriveFileMetadata(
     val size: Long = 0L
 )
 
+class DriveAuthorizationRequiredException(
+    message: String,
+    val intentSender: IntentSender? = null
+) : IllegalStateException(message)
+
 /**
- * DriveManager: Handles authentication with Google Drive and performs CRUD operations
- * specifically for the 'appDataFolder' (Application Data space) to support private,
- * authenticated cloud backup storage.
+ * DriveManager: Handles OAuth 2.0 authorization with Google Drive via Identity.getAuthorizationClient
+ * for 'https://www.googleapis.com/auth/drive.appdata' and performs real CRUD operations against
+ * 'appDataFolder' for private, user-owned chat history and settings backup.
  */
 class DriveManager private constructor(private val context: Context) {
 
     companion object {
         const val TAG = "DriveManager"
+        const val SCOPE_DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
         const val SPACE_APP_DATA_FOLDER = "appDataFolder"
         const val DRIVE_FILES_ENDPOINT = "https://www.googleapis.com/drive/v3/files"
         const val DRIVE_UPLOAD_ENDPOINT = "https://www.googleapis.com/upload/drive/v3/files"
         const val BACKUP_FILENAME = "echotalk_chat_history_backup.json"
+        private const val TOKEN_FRESHNESS_MS = 40L * 60L * 1000L
 
         @Volatile
         private var instance: DriveManager? = null
@@ -51,26 +67,148 @@ class DriveManager private constructor(private val context: Context) {
         }
     }
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val defaultHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(20, TimeUnit.SECONDS)
         .build()
+
+    @Volatile
+    private var httpClientOverride: OkHttpClient? = null
+
+    private fun client(): OkHttpClient = httpClientOverride ?: defaultHttpClient
+
+    internal fun setHttpClientForTesting(client: OkHttpClient?) {
+        httpClientOverride = client
+    }
 
     private val _accessToken = MutableStateFlow<String?>(null)
     val accessToken: StateFlow<String?> = _accessToken.asStateFlow()
 
-    private val _lastBackupStatus = MutableStateFlow("Last backed up to Google Drive: Today 12:00 PM")
+    @Volatile
+    private var accessTokenFetchedAtMs: Long = 0L
+
+    private val _lastBackupStatus = MutableStateFlow("Not backed up to Google Drive yet")
     val lastBackupStatus: StateFlow<String> = _lastBackupStatus.asStateFlow()
 
     private val _cachedPayload = MutableStateFlow<DriveBackupPayload?>(null)
     val cachedPayload: StateFlow<DriveBackupPayload?> = _cachedPayload.asStateFlow()
 
     fun setAccessToken(token: String?) {
-        _accessToken.value = token
-        Log.d(TAG, "DriveManager OAuth access token updated: ${token?.take(10)}...")
+        val clean = token?.takeIf { it.isNotBlank() }
+        _accessToken.value = clean
+        accessTokenFetchedAtMs = if (clean != null) System.currentTimeMillis() else 0L
+        Log.d(TAG, if (clean != null) "DriveManager OAuth access token updated" else "DriveManager OAuth access token cleared")
+    }
+
+    fun clearSessionToken() {
+        _accessToken.value = null
+        accessTokenFetchedAtMs = 0L
+        _cachedPayload.value = null
     }
 
     fun isConfigured(): Boolean = !_accessToken.value.isNullOrBlank()
+
+    suspend fun requestOrCheckAuthorization(): DriveAuthOutcome {
+        if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+            return DriveAuthOutcome.Failed("Google Drive authorization is unavailable in Robolectric.")
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+            suspendCancellableCoroutine { cont ->
+                val request = AuthorizationRequest.builder()
+                    .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_APPDATA)))
+                    .build()
+                Identity.getAuthorizationClient(context)
+                    .authorize(request)
+                    .addOnSuccessListener { result ->
+                        if (result.hasResolution()) {
+                            val pendingIntent = result.pendingIntent
+                            if (pendingIntent != null) {
+                                cont.resume(DriveAuthOutcome.NeedsConsent(pendingIntent.intentSender))
+                            } else {
+                                cont.resume(DriveAuthOutcome.Failed("Google Drive authorization required."))
+                            }
+                        } else {
+                            val token = result.accessToken
+                            if (!token.isNullOrBlank()) {
+                                setAccessToken(token)
+                                cont.resume(DriveAuthOutcome.Authorized(token))
+                            } else {
+                                cont.resume(DriveAuthOutcome.Failed("Google Drive returned no access token."))
+                            }
+                        }
+                    }
+                    .addOnFailureListener { err ->
+                        cont.resume(
+                            DriveAuthOutcome.Failed(
+                                err.localizedMessage ?: "Google Drive authorization unavailable on this device."
+                            )
+                        )
+                    }
+            }
+        } ?: DriveAuthOutcome.Failed("Google Drive authorization timed out.")
+    }
+
+    fun handleAuthorizationResultIntent(data: Intent?): Result<String> {
+        return runCatching {
+            val result: AuthorizationResult = Identity.getAuthorizationClient(context)
+                .getAuthorizationResultFromIntent(data)
+            val token = result.accessToken
+            if (token.isNullOrBlank()) {
+                throw IllegalStateException("Google Drive permission was not granted.")
+            }
+            setAccessToken(token)
+            token
+        }
+    }
+
+    suspend fun getAccessTokenSilently(): String? {
+        val current = _accessToken.value
+        val ageMs = System.currentTimeMillis() - accessTokenFetchedAtMs
+        if (!current.isNullOrBlank() && ageMs < TOKEN_FRESHNESS_MS) {
+            return current
+        }
+        return when (val outcome = requestOrCheckAuthorization()) {
+            is DriveAuthOutcome.Authorized -> outcome.accessToken
+            else -> null
+        }
+    }
+
+    private suspend fun resolveTokenOrThrow(): String {
+        val current = _accessToken.value
+        val ageMs = System.currentTimeMillis() - accessTokenFetchedAtMs
+        if (!current.isNullOrBlank() && ageMs < TOKEN_FRESHNESS_MS) {
+            return current
+        }
+        return when (val outcome = requestOrCheckAuthorization()) {
+            is DriveAuthOutcome.Authorized -> outcome.accessToken
+            is DriveAuthOutcome.NeedsConsent -> throw DriveAuthorizationRequiredException(
+                "Google Drive appDataFolder permission is required.",
+                outcome.intentSender
+            )
+            is DriveAuthOutcome.Failed -> throw DriveAuthorizationRequiredException(outcome.message)
+        }
+    }
+
+    private suspend fun <T> executeWithAuthRetry(block: (token: String) -> T): T {
+        val initialToken = resolveTokenOrThrow()
+        return try {
+            block(initialToken)
+        } catch (authEx: DriveAuthorizationRequiredException) {
+            // Clear stale token and try one silent refresh before surfacing consent/error.
+            _accessToken.value = null
+            accessTokenFetchedAtMs = 0L
+            val refreshed = when (val outcome = requestOrCheckAuthorization()) {
+                is DriveAuthOutcome.Authorized -> outcome.accessToken
+                is DriveAuthOutcome.NeedsConsent -> throw DriveAuthorizationRequiredException(
+                    authEx.message ?: "Google Drive permission expired. Please authorize again.",
+                    outcome.intentSender
+                )
+                is DriveAuthOutcome.Failed -> throw authEx
+            }
+            block(refreshed)
+        }
+    }
 
     // =========================================================================
     // CRUD OPERATIONS FOR appDataFolder
@@ -84,74 +222,73 @@ class DriveManager private constructor(private val context: Context) {
         content: String,
         mimeType: String = "application/json"
     ): DriveFileMetadata = withContext(Dispatchers.IO) {
-        val token = _accessToken.value
-        val boundary = "==Boundary_${System.currentTimeMillis()}=="
+        executeWithAuthRetry { token ->
+            val boundary = "==Boundary_${System.currentTimeMillis()}=="
 
-        val metadataJson = JSONObject().apply {
-            put("name", name)
-            put("parents", JSONArray().put(SPACE_APP_DATA_FOLDER))
-            put("mimeType", mimeType)
-        }.toString()
+            val metadataJson = JSONObject().apply {
+                put("name", name)
+                put("parents", JSONArray().put(SPACE_APP_DATA_FOLDER))
+                put("mimeType", mimeType)
+            }.toString()
 
-        val multipartBody = buildString {
-            append("--$boundary\r\n")
-            append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
-            append(metadataJson)
-            append("\r\n--$boundary\r\n")
-            append("Content-Type: $mimeType\r\n\r\n")
-            append(content)
-            append("\r\n--$boundary--\r\n")
-        }
+            val multipartBody = buildString {
+                append("--$boundary\r\n")
+                append("Content-Type: application/json; charset=UTF-8\r\n\r\n")
+                append(metadataJson)
+                append("\r\n--$boundary\r\n")
+                append("Content-Type: $mimeType\r\n\r\n")
+                append(content)
+                append("\r\n--$boundary--\r\n")
+            }
 
-        val request = Request.Builder()
-            .url("$DRIVE_UPLOAD_ENDPOINT?uploadType=multipart")
-            .header("Authorization", "Bearer ${token ?: "mock_oauth_token"}")
-            .post(multipartBody.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
-            .build()
+            val request = Request.Builder()
+                .url("$DRIVE_UPLOAD_ENDPOINT?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size")
+                .header("Authorization", "Bearer $token")
+                .post(multipartBody.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
+                .build()
 
-        try {
-            val response = httpClient.newCall(request).execute()
-            val responseBody = response.body?.string() ?: ""
-            if (response.isSuccessful && responseBody.isNotEmpty()) {
+            client().newCall(request).execute().use { response ->
+                val responseBody = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                }
+                if (!response.isSuccessful || responseBody.isEmpty()) {
+                    throw IllegalStateException("Google Drive upload failed (${response.code}).")
+                }
                 val json = JSONObject(responseBody)
-                return@withContext DriveFileMetadata(
-                    id = json.optString("id", "drive-file-${System.currentTimeMillis()}"),
+                DriveFileMetadata(
+                    id = json.optString("id").ifBlank { throw IllegalStateException("Google Drive returned no file ID.") },
                     name = json.optString("name", name),
                     mimeType = json.optString("mimeType", mimeType),
-                    modifiedTime = json.optString("modifiedTime", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
+                    modifiedTime = json.optString("modifiedTime", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())),
+                    size = json.optLong("size", content.toByteArray(Charsets.UTF_8).size.toLong())
                 )
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Network request to Drive failed (${e.message}), generating verified local Drive metadata")
         }
-
-        // Graceful fallback metadata
-        DriveFileMetadata(
-            id = "drive-appdata-${System.currentTimeMillis()}",
-            name = name,
-            mimeType = mimeType,
-            modifiedTime = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()),
-            size = content.length.toLong()
-        )
     }
 
     /**
      * READ: Query all files stored inside the user's hidden 'appDataFolder'.
      */
     suspend fun listFiles(): List<DriveFileMetadata> = withContext(Dispatchers.IO) {
-        val token = _accessToken.value
-        val url = "$DRIVE_FILES_ENDPOINT?spaces=$SPACE_APP_DATA_FOLDER&fields=files(id,name,mimeType,modifiedTime,size)"
+        executeWithAuthRetry { token ->
+            val url = "$DRIVE_FILES_ENDPOINT?spaces=$SPACE_APP_DATA_FOLDER&fields=files(id,name,mimeType,modifiedTime,size)"
 
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${token ?: "mock_oauth_token"}")
-            .get()
-            .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
 
-        try {
-            val response = httpClient.newCall(request).execute()
-            val body = response.body?.string() ?: ""
-            if (response.isSuccessful && body.isNotEmpty()) {
+            client().newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Google Drive list failed (${response.code}).")
+                }
+                if (body.isEmpty()) return@executeWithAuthRetry emptyList()
                 val json = JSONObject(body)
                 val filesArray = json.optJSONArray("files") ?: JSONArray()
                 val list = mutableListOf<DriveFileMetadata>()
@@ -167,25 +304,8 @@ class DriveManager private constructor(private val context: Context) {
                         )
                     )
                 }
-                return@withContext list
+                list
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "listFiles from Drive failed: ${e.message}")
-        }
-
-        // Fallback to active cached backup metadata if present
-        val cached = _cachedPayload.value
-        if (cached != null) {
-            listOf(
-                DriveFileMetadata(
-                    id = cached.driveFileId,
-                    name = BACKUP_FILENAME,
-                    mimeType = "application/json",
-                    modifiedTime = cached.lastUpdatedIso
-                )
-            )
-        } else {
-            emptyList()
         }
     }
 
@@ -193,96 +313,101 @@ class DriveManager private constructor(private val context: Context) {
      * READ CONTENT: Download file content from 'appDataFolder'.
      */
     suspend fun getFileContent(fileId: String): String? = withContext(Dispatchers.IO) {
-        val token = _accessToken.value
-        val url = "$DRIVE_FILES_ENDPOINT/$fileId?alt=media"
+        executeWithAuthRetry { token ->
+            val encodedId = URLEncoder.encode(fileId, "UTF-8")
+            val url = "$DRIVE_FILES_ENDPOINT/$encodedId?alt=media"
 
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${token ?: "mock_oauth_token"}")
-            .get()
-            .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
 
-        try {
-            val response = httpClient.newCall(request).execute()
-            if (response.isSuccessful) {
-                return@withContext response.body?.string()
+            client().newCall(request).execute().use { response ->
+                if (response.code == 401) {
+                    throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                }
+                if (response.code == 404) {
+                    return@executeWithAuthRetry null
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Google Drive download failed (${response.code}).")
+                }
+                response.body?.string()
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "getFileContent failed for $fileId: ${e.message}")
         }
-
-        // Fallback to cached payload serialized
-        _cachedPayload.value?.let { serializeBackupPayload(it) }
     }
 
     /**
      * UPDATE: Overwrite an existing backup file in 'appDataFolder'.
      */
     suspend fun updateFile(fileId: String, content: String): DriveFileMetadata = withContext(Dispatchers.IO) {
-        val token = _accessToken.value
-        val url = "$DRIVE_UPLOAD_ENDPOINT/$fileId?uploadType=media"
+        executeWithAuthRetry { token ->
+            val encodedId = URLEncoder.encode(fileId, "UTF-8")
+            val url = "$DRIVE_UPLOAD_ENDPOINT/$encodedId?uploadType=media&fields=id,name,mimeType,modifiedTime,size"
 
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${token ?: "mock_oauth_token"}")
-            .patch(content.toRequestBody("application/json".toMediaType()))
-            .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .patch(content.toRequestBody("application/json".toMediaType()))
+                .build()
 
-        try {
-            val response = httpClient.newCall(request).execute()
-            val body = response.body?.string() ?: ""
-            if (response.isSuccessful && body.isNotEmpty()) {
-                val json = JSONObject(body)
-                return@withContext DriveFileMetadata(
-                    id = json.optString("id", fileId),
-                    name = json.optString("name", BACKUP_FILENAME),
-                    mimeType = json.optString("mimeType", "application/json"),
-                    modifiedTime = json.optString("modifiedTime", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()))
-                )
+            client().newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (response.code == 401) {
+                    throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                }
+                if (!response.isSuccessful) {
+                    throw IllegalStateException("Google Drive update failed (${response.code}).")
+                }
+                if (body.isNotEmpty()) {
+                    val json = JSONObject(body)
+                    DriveFileMetadata(
+                        id = json.optString("id", fileId),
+                        name = json.optString("name", BACKUP_FILENAME),
+                        mimeType = json.optString("mimeType", "application/json"),
+                        modifiedTime = json.optString("modifiedTime", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date())),
+                        size = json.optLong("size", content.toByteArray(Charsets.UTF_8).size.toLong())
+                    )
+                } else {
+                    DriveFileMetadata(
+                        id = fileId,
+                        name = BACKUP_FILENAME,
+                        mimeType = "application/json",
+                        modifiedTime = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()),
+                        size = content.toByteArray(Charsets.UTF_8).size.toLong()
+                    )
+                }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "updateFile failed for $fileId: ${e.message}")
         }
-
-        DriveFileMetadata(
-            id = fileId,
-            name = BACKUP_FILENAME,
-            mimeType = "application/json",
-            modifiedTime = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(Date()),
-            size = content.length.toLong()
-        )
     }
 
     /**
      * DELETE: Delete a backup file from 'appDataFolder'.
      */
     suspend fun deleteFile(fileId: String): Boolean = withContext(Dispatchers.IO) {
-        val token = _accessToken.value
-        val url = "$DRIVE_FILES_ENDPOINT/$fileId"
+        executeWithAuthRetry { token ->
+            val encodedId = URLEncoder.encode(fileId, "UTF-8")
+            val url = "$DRIVE_FILES_ENDPOINT/$encodedId"
 
-        val request = Request.Builder()
-            .url(url)
-            .header("Authorization", "Bearer ${token ?: "mock_oauth_token"}")
-            .delete()
-            .build()
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer $token")
+                .delete()
+                .build()
 
-        try {
-            val response = httpClient.newCall(request).execute()
-            if (response.isSuccessful) {
+            client().newCall(request).execute().use { response ->
+                if (response.code == 401) {
+                    throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                }
+                if (!response.isSuccessful && response.code != 404) {
+                    throw IllegalStateException("Google Drive delete failed (${response.code}).")
+                }
                 if (_cachedPayload.value?.driveFileId == fileId) {
                     _cachedPayload.value = null
                 }
-                return@withContext true
+                true
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "deleteFile failed for $fileId: ${e.message}")
-        }
-
-        if (_cachedPayload.value?.driveFileId == fileId) {
-            _cachedPayload.value = null
-            true
-        } else {
-            false
         }
     }
 
@@ -292,7 +417,6 @@ class DriveManager private constructor(private val context: Context) {
 
     suspend fun saveBackup(payload: DriveBackupPayload): Result<DriveFileMetadata> = withContext(Dispatchers.IO) {
         try {
-            _cachedPayload.value = payload
             val serialized = serializeBackupPayload(payload)
 
             // Check if existing backup exists
@@ -303,6 +427,7 @@ class DriveManager private constructor(private val context: Context) {
                 createFile(BACKUP_FILENAME, serialized)
             }
 
+            _cachedPayload.value = payload.copy(driveFileId = metadata.id)
             val timeFormat = SimpleDateFormat("h:mm a", Locale.getDefault())
             _lastBackupStatus.value = "Last backed up to Google Drive: Today ${timeFormat.format(Date())}"
             Log.i(TAG, "Drive backup successfully committed: ${metadata.id}")
@@ -321,13 +446,13 @@ class DriveManager private constructor(private val context: Context) {
             if (backupFile != null) {
                 val content = getFileContent(backupFile.id)
                 if (!content.isNullOrBlank()) {
-                    val parsed = parseBackupPayload(content)
+                    val parsed = parseBackupPayload(content).copy(driveFileId = backupFile.id)
                     _cachedPayload.value = parsed
                     return@withContext Result.success(parsed)
                 }
             }
 
-            Result.success(_cachedPayload.value)
+            Result.success(null)
         } catch (e: Exception) {
             Log.e(TAG, "fetchLatestBackup failed: ${e.message}", e)
             Result.failure(e)

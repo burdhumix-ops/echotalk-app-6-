@@ -72,11 +72,14 @@ object SupabaseConfig {
     }
 
     const val STORAGE_BUCKET_PROFILE_IMAGES = "profile-images"
+    const val STORAGE_BUCKET_REVIEW_VAULT = "review-vault"
     const val EDGE_FN_SEND_PUSH = "send-push-notification"
     const val EDGE_FN_LIVEKIT_TOKEN = "livekit-token"
     const val EDGE_FN_LOGIN_WITH_USERNAME = "login-with-username"
     const val EDGE_FN_REQUEST_PASSWORD_RESET = "request-password-reset"
     const val EDGE_FN_DELETE_ACCOUNT = "delete-account"
+    const val EDGE_FN_VAULT_IMAGE_INTAKE = "vault-image-intake"
+    const val EDGE_FN_VAULT_PURGE = "vault-purge"
     const val DM_PAGE_SIZE = 30
     const val ROOM_PAGE_SIZE = 50
     const val PRESENCE_HEARTBEAT_MIN_INTERVAL_MS = 25_000L

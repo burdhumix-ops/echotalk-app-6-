@@ -130,14 +130,22 @@ Deno.serve(async (req: Request) => {
 
     let resolvedEmail: string | null = null;
     let resolvedDisplayName = "EchoTalker";
+    let resolvedAccountState = "active";
     if (resolvedUid) {
       const [{ data: authUserData }, { data: profileRow }] = await Promise.all([
         adminClient.auth.admin.getUserById(resolvedUid),
-        adminClient.from("profiles").select("display_name").eq("id", resolvedUid).maybeSingle(),
+        adminClient
+          .from("profiles")
+          .select("display_name, account_state")
+          .eq("id", resolvedUid)
+          .maybeSingle(),
       ]);
       resolvedEmail = authUserData?.user?.email ?? null;
       if (profileRow?.display_name) {
         resolvedDisplayName = profileRow.display_name;
+      }
+      if (typeof profileRow?.account_state === "string") {
+        resolvedAccountState = profileRow.account_state;
       }
     }
 
@@ -159,6 +167,19 @@ Deno.serve(async (req: Request) => {
 
     if (signInError || !signInData?.session || !signInData?.user) {
       return jsonResponse({ error: GENERIC_AUTH_ERROR }, 401);
+    }
+
+    if (
+      resolvedAccountState === "disabled_under_review" ||
+      resolvedAccountState === "permanently_blocked"
+    ) {
+      return jsonResponse(
+        {
+          error: "This account is unavailable. Contact support.",
+          code: "account_unavailable",
+        },
+        403,
+      );
     }
 
     await adminClient

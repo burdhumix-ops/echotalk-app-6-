@@ -73,7 +73,7 @@ class GoogleDriveVaultService private constructor(
                 lastUpdatedIso = UserPreferencesBackup.getCurrentIsoTimestamp()
             )
 
-            val payload = DriveBackupPayload(
+            val initialPayload = DriveBackupPayload(
                 backupVersion = 1,
                 timestamp = nowMs,
                 lastUpdatedIso = prefs.lastUpdatedIso,
@@ -85,10 +85,15 @@ class GoogleDriveVaultService private constructor(
                 driveFileId = "drive-vault-$nowMs"
             )
 
-            _lastBackupPayload.value = payload
+            val metadata = DriveManager.getInstance(context).saveBackup(initialPayload).getOrElse { err ->
+                _syncStatusMessage.value = err.message ?: "Google Drive backup failed."
+                throw err
+            }
+            val committed = initialPayload.copy(driveFileId = metadata.id)
+            _lastBackupPayload.value = committed
             _syncStatusMessage.value = "Backup committed to Google Drive ($DRIVE_APP_DATA_ENDPOINT)"
-            Log.i(TAG, "Private Drive Backup successful: ${payload.driveFileId}")
-            payload
+            Log.i(TAG, "Private Drive Backup successful: ${committed.driveFileId}")
+            committed
         } finally {
             _isSyncing.value = false
         }
@@ -105,17 +110,14 @@ class GoogleDriveVaultService private constructor(
             _syncStatusMessage.value = "Querying $DRIVE_APP_DATA_ENDPOINT..."
 
             try {
-                val drivePayload = simulatedPayload ?: _lastBackupPayload.value ?: run {
-                    // Fallback to sample cloud backup state
-                    DriveBackupPayload(
-                        backupVersion = 1,
-                        timestamp = System.currentTimeMillis() - 60000,
-                        lastUpdatedIso = UserPreferencesBackup.getCurrentIsoTimestamp(),
-                        userPreferences = UserPreferencesBackup(themeId = "velvet_rose_gold"),
-                        chatHistory = repository.dms.value,
-                        driveFileId = "drive-appDataFolder-initial"
-                    )
+                val drivePayload = simulatedPayload ?: run {
+                    val fetched = DriveManager.getInstance(context).fetchLatestBackup().getOrElse { err ->
+                        _syncStatusMessage.value = err.message ?: "Failed to fetch Google Drive backup."
+                        throw err
+                    }
+                    fetched ?: throw IllegalStateException("No Google Drive backup found in appDataFolder.")
                 }
+                _lastBackupPayload.value = drivePayload
 
                 // 1. Gather local snapshot (filtering expired DMs and scoping queue to active owner)
                 val nowMs = System.currentTimeMillis()

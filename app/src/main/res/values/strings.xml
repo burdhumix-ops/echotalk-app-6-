@@ -19,4 +19,11 @@
     <string name="room_doodle_open">Draw and send a doodle</string>
     <string name="profile_copy_handle">Copy handle</string>
     <string name="profile_share_invite">Share Profile &amp; App Invite</string>
+    <string name="safety_vault_title">Safety Review Vault</string>
+    <string name="safety_vault_empty">Nothing waiting. Nice work.</string>
+    <string name="safety_vault_viewing_logged">Viewing is logged.</string>
+    <string name="safety_vault_tap_to_review">Tap to review</string>
+    <string name="safety_vault_needs_second_reviewer">Needs a second reviewer</string>
+    <string name="safety_vault_media_removed">[Media removed by Safety Review]</string>
+    <string name="safety_vault_account_unavailable">This account is unavailable. Contact support.</string>
 </resources>

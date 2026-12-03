@@ -47,6 +47,7 @@ import co.znxdnd.echotalk.calling.CallController
 import co.znxdnd.echotalk.calling.CallType
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.ui.screens.vault.VaultReasonCodes
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
@@ -112,6 +113,7 @@ fun FullBleedProfileDialog(
     var showGiftSheet by remember { mutableStateOf(false) }
     var showChessChallengeDialog by remember { mutableStateOf(false) }
     var isSendingChessChallenge by remember { mutableStateOf(false) }
+    var showReportProfileDialog by remember { mutableStateOf(false) }
     val profileScope = rememberCoroutineScope()
 
     // Multi-photo list (at least 1, up to 6)
@@ -510,6 +512,39 @@ fun FullBleedProfileDialog(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+
+                        if (user.id != viewerUser.id) {
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable { showReportProfileDialog = true }
+                                    .testTag("profile_report_button"),
+                                shape = RoundedCornerShape(20.dp),
+                                color = Color(0x26EF4444)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Flag,
+                                        contentDescription = "Report ${user.name}",
+                                        tint = Color(0xFFEF4444),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Report",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFEF4444),
                                         maxLines = 1,
                                         softWrap = false
                                     )
@@ -920,6 +955,103 @@ fun FullBleedProfileDialog(
                             }
                             onDismiss()
                             onLaunchGameChallenge?.invoke("chess", user.name)
+                        }
+                    }
+                )
+            }
+
+            if (showReportProfileDialog) {
+                var selectedReasonCode by remember { mutableStateOf(VaultReasonCodes.REPORTABLE.first().code) }
+                var reportNote by remember { mutableStateOf("") }
+                var isSubmittingReport by remember { mutableStateOf(false) }
+                var reportError by remember { mutableStateOf<String?>(null) }
+
+                AlertDialog(
+                    onDismissRequest = { if (!isSubmittingReport) showReportProfileDialog = false },
+                    title = {
+                        Text(
+                            text = "Report ${user.name}",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Select a safety reason to send this profile to the Safety Review Vault:",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VaultReasonCodes.REPORTABLE.forEach { rc ->
+                                    FilterChip(
+                                        selected = selectedReasonCode == rc.code,
+                                        onClick = { selectedReasonCode = rc.code },
+                                        label = { Text(rc.label, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = reportNote,
+                                onValueChange = { if (it.length <= 500) reportNote = it },
+                                label = { Text("Details (optional)") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (!reportError.isNullOrBlank()) {
+                                Text(
+                                    text = reportError!!,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                isSubmittingReport = true
+                                reportError = null
+                                profileScope.launch {
+                                    val result = viewerRepo.submitSafetyVaultReport(
+                                        subjectUserId = user.id,
+                                        reasonCode = selectedReasonCode,
+                                        itemKind = "text",
+                                        itemRef = "profile:${user.id}",
+                                        itemText = reportNote.trim().ifBlank { "Profile report on @${user.handle.removePrefix("@")}" },
+                                        contextKind = "profile"
+                                    )
+                                    isSubmittingReport = false
+                                    result.onSuccess {
+                                        showReportProfileDialog = false
+                                        Toast.makeText(context, "Report submitted for safety review.", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { err ->
+                                        reportError = err.message ?: "Could not submit report."
+                                    }
+                                }
+                            },
+                            enabled = !isSubmittingReport,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEF4444)),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_report_submit_button")
+                        ) {
+                            Text(if (isSubmittingReport) "Submitting..." else "Submit Report", color = Color.White)
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { showReportProfileDialog = false },
+                            enabled = !isSubmittingReport,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel")
                         }
                     }
                 )

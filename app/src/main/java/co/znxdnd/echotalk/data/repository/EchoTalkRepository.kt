@@ -18,6 +18,7 @@ import co.znxdnd.echotalk.data.remote.ProfilePresenceSnapshot
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseMappers
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
+import co.znxdnd.echotalk.ui.screens.vault.ImageIntakeResult
 import co.znxdnd.echotalk.utils.RateLimiter
 import co.znxdnd.echotalk.utils.ResilienceGuardian
 import co.znxdnd.echotalk.BuildConfig
@@ -116,6 +117,9 @@ class EchoTalkRepository private constructor() {
     private val _isRoleGatewayUnlocked = MutableStateFlow(false)
     val isRoleGatewayUnlocked: StateFlow<Boolean> = _isRoleGatewayUnlocked.asStateFlow()
 
+    private val _safetyReviewerRole = MutableStateFlow<String?>(null)
+    val safetyReviewerRole: StateFlow<String?> = _safetyReviewerRole.asStateFlow()
+
     private val _isPreSignInPreviewSession = MutableStateFlow(false)
     val isPreSignInPreviewSession: StateFlow<Boolean> = _isPreSignInPreviewSession.asStateFlow()
 
@@ -167,7 +171,7 @@ class EchoTalkRepository private constructor() {
     private val _fcmToken = MutableStateFlow<String?>(null)
     val fcmToken: StateFlow<String?> = _fcmToken.asStateFlow()
 
-    private val _lastDriveBackupStatus = MutableStateFlow("Last backed up to Google Drive: Today 12:00 PM")
+    private val _lastDriveBackupStatus = MutableStateFlow("Not backed up to Google Drive yet")
     val lastDriveBackupStatus: StateFlow<String> = _lastDriveBackupStatus.asStateFlow()
 
     private var _preferencesLastUpdatedIso: String = "2026-01-01T00:00:00.000Z"
@@ -313,7 +317,7 @@ class EchoTalkRepository private constructor() {
                 "member"
             }
         }
-        if (cleanRole != "owner" && cleanRole != "admin" && _isRoleGatewayUnlocked.value) {
+        if (cleanRole != "owner" && cleanRole != "admin" && _safetyReviewerRole.value.isNullOrBlank() && _isRoleGatewayUnlocked.value) {
             _isRoleGatewayUnlocked.value = false
             repaired = true
         }
@@ -382,11 +386,15 @@ class EchoTalkRepository private constructor() {
                 supabaseRepo.maybePruneExpiredDirectMessages()
                 if (resolveCanonicalAccountId() != expectedOwner) return@launch
 
+                val fetchedReviewerRole = supabaseRepo.fetchSafetyReviewerRole().getOrNull()
+                if (resolveCanonicalAccountId() != expectedOwner) return@launch
+                _safetyReviewerRole.value = fetchedReviewerRole
+
                 supabaseRepo.fetchCurrentProfile().onSuccess { remoteSelf ->
                     if (resolveCanonicalAccountId() != expectedOwner) return@launch
                     if (remoteSelf != null) {
                         _currentUser.value = remoteSelf
-                        if (remoteSelf.role != "owner" && remoteSelf.role != "admin") {
+                        if (remoteSelf.role != "owner" && remoteSelf.role != "admin" && fetchedReviewerRole.isNullOrBlank()) {
                             _isRoleGatewayUnlocked.value = false
                         }
                         anySuccess = true
@@ -1322,6 +1330,7 @@ class EchoTalkRepository private constructor() {
         _sessionMode.value = SessionMode.DEBUG_DEMO_PREVIEW
         _isPreSignInPreviewSession.value = true
         _isRoleGatewayUnlocked.value = false
+        _safetyReviewerRole.value = null
         _canonicalAccountId.value = null
         _firebaseAccountUid.value = null
         _currentUser.value = previewUser
@@ -1398,6 +1407,7 @@ class EchoTalkRepository private constructor() {
         clearInMemorySessionCollectionsOnly()
         _isOffline.value = false
         _isRoleGatewayUnlocked.value = false
+        _safetyReviewerRole.value = null
         _isPreSignInPreviewSession.value = false
         _canonicalAccountId.value = null
         _firebaseAccountUid.value = null
@@ -1452,6 +1462,7 @@ class EchoTalkRepository private constructor() {
 
     fun lockRoleGateway() {
         _isRoleGatewayUnlocked.value = false
+        _safetyReviewerRole.value = null
     }
 
     /**
@@ -1475,19 +1486,22 @@ class EchoTalkRepository private constructor() {
             val remoteProfile = remoteResult.getOrNull()
             if (remoteProfile == null) {
                 _isRoleGatewayUnlocked.value = false
+                _safetyReviewerRole.value = null
                 return Result.failure(
                     SecurityException("Unable to verify server role right now. Please sign in and retry.")
                 )
             }
             _currentUser.value = remoteProfile
+            _safetyReviewerRole.value = supabaseRepo.fetchSafetyReviewerRole().getOrNull()
         }
 
         val authoritativeRole = _currentUser.value.role.lowercase()
-        if (authoritativeRole != "owner" && authoritativeRole != "admin") {
+        val hasReviewerAccess = !_safetyReviewerRole.value.isNullOrBlank()
+        if (authoritativeRole != "owner" && authoritativeRole != "admin" && !hasReviewerAccess) {
             _isRoleGatewayUnlocked.value = false
             RateLimiter.recordFailedPinAttempt("inapp_gateway")
             return Result.failure(
-                SecurityException("Access denied: server-verified admin or owner role required.")
+                SecurityException("Access denied: server-verified admin, owner, or safety reviewer role required.")
             )
         }
 
@@ -1535,6 +1549,8 @@ class EchoTalkRepository private constructor() {
         isDoodle: Boolean = false,
         mediaUrl: String? = null,
         isViewOnce: Boolean = false,
+        safetyCaseId: String? = null,
+        safetyBlurred: Boolean = false,
         replyToId: String? = null,
         replyToSender: String? = null,
         replyToText: String? = null
@@ -1563,7 +1579,9 @@ class EchoTalkRepository private constructor() {
             audioDuration = duration,
             replyToId = replyToId,
             replyToSender = replyToSender,
-            replyToText = replyToText
+            replyToText = replyToText,
+            safetyCaseId = safetyCaseId,
+            safetyBlurred = safetyBlurred
         )
         _rooms.value = _rooms.value.map {
             if (it.id == roomId) it.copy(messages = it.messages + msg) else it
@@ -1591,6 +1609,10 @@ class EchoTalkRepository private constructor() {
                     text = text,
                     isAudio = isAudio,
                     duration = duration,
+                    isDoodle = isDoodle,
+                    mediaUrl = mediaUrl,
+                    safetyCaseId = safetyCaseId,
+                    safetyBlurred = safetyBlurred,
                     replyToId = replyToId,
                     replyToSender = replyToSender,
                     replyToText = replyToText
@@ -1797,7 +1819,9 @@ class EchoTalkRepository private constructor() {
         forwardedFrom: String? = null,
         replyToId: String? = null,
         replyToSender: String? = null,
-        replyToText: String? = null
+        replyToText: String? = null,
+        safetyCaseId: String? = null,
+        safetyBlurred: Boolean = false
     ): Pair<Boolean, String?> {
         val recipient = _users.value.find { it.id == recipientId }
             ?: return Pair(false, "User not found")
@@ -1850,7 +1874,9 @@ class EchoTalkRepository private constructor() {
             replyToSender = replyToSender,
             replyToText = replyToText,
             timestampMillis = nowMs,
-            expiresAtMillis = dmExpiresAtMs
+            expiresAtMillis = dmExpiresAtMs,
+            safetyCaseId = safetyCaseId,
+            safetyBlurred = safetyBlurred
         )
 
         // Instant optimistic write to UI state and owner-isolated Room cache
@@ -2704,30 +2730,52 @@ class EchoTalkRepository private constructor() {
     }
 
     /**
+     * Commits current chat history and preferences directly to user's Google Drive appDataFolder
+     * and returns the real Drive API outcome.
+     */
+    suspend fun backupToDriveResult(context: Context): Result<co.znxdnd.echotalk.data.storage.DriveFileMetadata> {
+        val payload = createBackupPayload()
+        val driveMgr = DriveManager.getInstance(context)
+        val result = driveMgr.saveBackup(payload)
+        if (result.isSuccess) {
+            _lastDriveBackupStatus.value = driveMgr.lastBackupStatus.value
+        }
+        return result
+    }
+
+    /**
      * Silently commits current chat history and preferences directly to user's Google Drive appDataFolder.
+     * Throws on authorization or network failure rather than returning a fake success.
      */
     suspend fun backupToDriveSilent(context: Context): DriveBackupPayload {
         val payload = createBackupPayload()
         val driveMgr = DriveManager.getInstance(context)
-        driveMgr.saveBackup(payload)
+        val metadata = driveMgr.saveBackup(payload).getOrThrow()
         _lastDriveBackupStatus.value = driveMgr.lastBackupStatus.value
-        return payload
+        return payload.copy(driveFileId = metadata.id)
+    }
+
+    /**
+     * Restores chat history from Google Drive appDataFolder using conflict resolution,
+     * surfacing real authorization or network failures via Result.
+     */
+    suspend fun restoreChatHistoryFromDriveResult(context: Context): Result<MergeResult?> {
+        val driveMgr = DriveManager.getInstance(context)
+        val backupResult = driveMgr.fetchLatestBackup()
+        if (backupResult.isFailure) {
+            return Result.failure(backupResult.exceptionOrNull() ?: IllegalStateException("Drive restore failed"))
+        }
+        val payload = backupResult.getOrNull() ?: return Result.success(null)
+        val merged = resolveDataConflict(payload)
+        _lastDriveBackupStatus.value = driveMgr.lastBackupStatus.value
+        return Result.success(merged)
     }
 
     /**
      * Restores chat history from Google Drive appDataFolder using conflict resolution.
      */
     suspend fun restoreChatHistoryFromDrive(context: Context): MergeResult? {
-        val driveMgr = DriveManager.getInstance(context)
-        val backupResult = driveMgr.fetchLatestBackup()
-        val payload = backupResult.getOrNull() ?: driveMgr.cachedPayload.value
-        return if (payload != null) {
-            val result = resolveDataConflict(payload)
-            _lastDriveBackupStatus.value = driveMgr.lastBackupStatus.value
-            result
-        } else {
-            null
-        }
+        return restoreChatHistoryFromDriveResult(context).getOrNull()
     }
 
     /**
@@ -2752,6 +2800,70 @@ class EchoTalkRepository private constructor() {
         _adminVault.value = listOf(entry) + _adminVault.value
         Log.i("EchoTalkRepository", "Safety report submitted against $cleanTarget")
         return true
+    }
+
+    suspend fun uploadChatImageWithSafetyIntake(
+        context: Context,
+        localPathOrUri: String,
+        sourceKind: String,
+        partnerId: String? = null,
+        roomId: String? = null
+    ): Result<ImageIntakeResult> {
+        if (!isCloudSyncActive()) {
+            return Result.success(
+                ImageIntakeResult(
+                    decision = "offline",
+                    blurred = false,
+                    blocked = false,
+                    mediaUrl = localPathOrUri
+                )
+            )
+        }
+        return supabaseRepo.uploadChatImageWithSafetyIntake(
+            context = context,
+            localPathOrUri = localPathOrUri,
+            sourceKind = sourceKind,
+            partnerId = partnerId,
+            roomId = roomId
+        )
+    }
+
+    suspend fun submitSafetyVaultReport(
+        subjectUserId: String?,
+        subjectIdentifier: String = "",
+        reasonCode: String,
+        itemKind: String = "text",
+        itemRef: String = "",
+        itemText: String = "",
+        contextKind: String = "profile",
+        messageId: String? = null,
+        partnerId: String? = null,
+        roomId: String? = null
+    ): Result<String> {
+        if (!isCloudSyncActive()) {
+            return Result.failure(IllegalStateException("Connect to the internet to submit a Safety Vault report."))
+        }
+        val cleanHandle = subjectIdentifier.trim().removePrefix("@")
+        val resolvedUid = subjectUserId?.takeIf { it.isNotBlank() }
+            ?: _users.value.find {
+                it.id == cleanHandle ||
+                    it.handle.removePrefix("@").equals(cleanHandle, ignoreCase = true) ||
+                    it.name.equals(subjectIdentifier.trim(), ignoreCase = true)
+            }?.id
+            ?: supabaseRepo.resolveProfileIdByHandleOrName(subjectIdentifier)
+            ?: return Result.failure(IllegalArgumentException("Member not found. Enter a valid handle or user ID."))
+
+        return supabaseRepo.submitSafetyReport(
+            subjectUserId = resolvedUid,
+            reasonCode = reasonCode,
+            itemKind = itemKind,
+            itemRef = itemRef,
+            itemText = itemText,
+            contextKind = contextKind,
+            messageId = messageId,
+            partnerId = partnerId,
+            roomId = roomId
+        )
     }
 
     /**

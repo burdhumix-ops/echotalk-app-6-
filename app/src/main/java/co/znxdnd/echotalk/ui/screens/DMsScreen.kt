@@ -94,6 +94,7 @@ import co.znxdnd.echotalk.data.stickers.TelegramGifItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerManager
 import co.znxdnd.echotalk.ui.components.*
+import co.znxdnd.echotalk.ui.screens.vault.VaultReasonCodes
 import co.znxdnd.echotalk.utils.ConversationSearchEngine
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.MessageTimelineUtils
@@ -184,6 +185,7 @@ fun DMsScreen(
 
     // Message selection context menu & dissolve animation
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
+    var reportMessageTarget by remember(activePartnerId) { mutableStateOf<ChatMessage?>(null) }
     var messageToForward by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedPartnerForActions by remember { mutableStateOf<User?>(null) }
     val dissolvingMessageIds = remember { mutableStateListOf<String>() }
@@ -1774,6 +1776,12 @@ fun DMsScreen(
                             .onMomentSavedContext()
                         confirmationController.show("Saved to your Moments.")
                     },
+                    onReport = if (!isMsgFromMe) {
+                        {
+                            reportMessageTarget = menuMsg
+                            selectedMessageForMenu = null
+                        }
+                    } else null,
                     onDismiss = {
                         selectedMessageForMenu = null
                     }
@@ -1827,14 +1835,44 @@ fun DMsScreen(
                         SoundEffectManager.getInstance(context).playSendMessage()
                     },
                     onSendRendered = { viewOnce, renderedPath ->
-                        repository.sendDM(
-                            recipientId = activePartner.id,
-                            text = if (viewOnce) "View Once Studio Photo" else "Studio Edited Photo",
-                            mediaUrl = renderedPath ?: "edited_photo",
-                            isViewOnce = viewOnce
-                        )
-                        EchoHapticManager.getInstance(context).performMessageSent(view)
-                        SoundEffectManager.getInstance(context).playSendMessage()
+                        if (!renderedPath.isNullOrBlank()) {
+                            coroutineScope.launch {
+                                val intake = repository.uploadChatImageWithSafetyIntake(
+                                    context = context,
+                                    localPathOrUri = renderedPath,
+                                    sourceKind = "dm",
+                                    partnerId = activePartner.id
+                                )
+                                intake.onSuccess { res ->
+                                    if (res.blocked) {
+                                        sendErrorMessage = res.message ?: "Delivery blocked due to safety policy."
+                                        EchoHapticManager.getInstance(context).performAlertReceived(view)
+                                    } else {
+                                        repository.sendDM(
+                                            recipientId = activePartner.id,
+                                            text = if (viewOnce) "View Once Studio Photo" else "Studio Edited Photo",
+                                            mediaUrl = res.mediaUrl ?: renderedPath,
+                                            isViewOnce = viewOnce,
+                                            safetyCaseId = res.caseId,
+                                            safetyBlurred = res.blurred
+                                        )
+                                        EchoHapticManager.getInstance(context).performMessageSent(view)
+                                        SoundEffectManager.getInstance(context).playSendMessage()
+                                    }
+                                }.onFailure { err ->
+                                    sendErrorMessage = err.message ?: "Could not upload image."
+                                }
+                            }
+                        } else {
+                            repository.sendDM(
+                                recipientId = activePartner.id,
+                                text = if (viewOnce) "View Once Studio Photo" else "Studio Edited Photo",
+                                mediaUrl = "edited_photo",
+                                isViewOnce = viewOnce
+                            )
+                            EchoHapticManager.getInstance(context).performMessageSent(view)
+                            SoundEffectManager.getInstance(context).playSendMessage()
+                        }
                     },
                     onDismiss = {
                         showPhotoEditorDialog = false
@@ -1876,15 +1914,46 @@ fun DMsScreen(
                         SoundEffectManager.getInstance(context).playSendMessage()
                     },
                     onSendRenderedDoodle = { viewOnce, strokeCount, renderedPath ->
-                        repository.sendDM(
-                            recipientId = activePartner.id,
-                            text = if (viewOnce) "View Once Studio Artwork" else "Studio Artwork ($strokeCount strokes)",
-                            mediaUrl = renderedPath,
-                            isDoodle = true,
-                            isViewOnce = viewOnce
-                        )
-                        EchoHapticManager.getInstance(context).performMessageSent(view)
-                        SoundEffectManager.getInstance(context).playSendMessage()
+                        if (!renderedPath.isNullOrBlank()) {
+                            coroutineScope.launch {
+                                val intake = repository.uploadChatImageWithSafetyIntake(
+                                    context = context,
+                                    localPathOrUri = renderedPath,
+                                    sourceKind = "dm",
+                                    partnerId = activePartner.id
+                                )
+                                intake.onSuccess { res ->
+                                    if (res.blocked) {
+                                        sendErrorMessage = res.message ?: "Delivery blocked due to safety policy."
+                                        EchoHapticManager.getInstance(context).performAlertReceived(view)
+                                    } else {
+                                        repository.sendDM(
+                                            recipientId = activePartner.id,
+                                            text = if (viewOnce) "View Once Studio Artwork" else "Studio Artwork ($strokeCount strokes)",
+                                            mediaUrl = res.mediaUrl ?: renderedPath,
+                                            isDoodle = true,
+                                            isViewOnce = viewOnce,
+                                            safetyCaseId = res.caseId,
+                                            safetyBlurred = res.blurred
+                                        )
+                                        EchoHapticManager.getInstance(context).performMessageSent(view)
+                                        SoundEffectManager.getInstance(context).playSendMessage()
+                                    }
+                                }.onFailure { err ->
+                                    sendErrorMessage = err.message ?: "Could not upload doodle."
+                                }
+                            }
+                        } else {
+                            repository.sendDM(
+                                recipientId = activePartner.id,
+                                text = if (viewOnce) "View Once Studio Artwork" else "Studio Artwork ($strokeCount strokes)",
+                                mediaUrl = renderedPath,
+                                isDoodle = true,
+                                isViewOnce = viewOnce
+                            )
+                            EchoHapticManager.getInstance(context).performMessageSent(view)
+                            SoundEffectManager.getInstance(context).playSendMessage()
+                        }
                     }
                 )
             }
@@ -1944,6 +2013,108 @@ fun DMsScreen(
                         showBackgroundDialog = false
                     },
                     onDismiss = { showBackgroundDialog = false }
+                )
+            }
+
+            if (reportMessageTarget != null) {
+                val target = reportMessageTarget!!
+                var selectedReasonCode by remember(target.id) { mutableStateOf(VaultReasonCodes.REPORTABLE.first().code) }
+                var reportNote by remember(target.id) { mutableStateOf("") }
+                var isSubmittingReport by remember(target.id) { mutableStateOf(false) }
+                var reportError by remember(target.id) { mutableStateOf<String?>(null) }
+
+                AlertDialog(
+                    onDismissRequest = { if (!isSubmittingReport) reportMessageTarget = null },
+                    title = {
+                        Text(
+                            text = "Report Message",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "This message and up to 5 surrounding messages before and after it will be reviewed by the Safety Team.",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VaultReasonCodes.REPORTABLE.forEach { rc ->
+                                    FilterChip(
+                                        selected = selectedReasonCode == rc.code,
+                                        onClick = { selectedReasonCode = rc.code },
+                                        label = { Text(rc.label, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = reportNote,
+                                onValueChange = { if (it.length <= 500) reportNote = it },
+                                label = { Text("Context note (optional)") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (!reportError.isNullOrBlank()) {
+                                Text(
+                                    text = reportError!!,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                isSubmittingReport = true
+                                reportError = null
+                                coroutineScope.launch {
+                                    val isImg = !target.mediaUrl.isNullOrBlank() &&
+                                        (target.isDoodle || target.mediaUrl.startsWith("http") || target.mediaUrl.startsWith("/"))
+                                    val result = repository.submitSafetyVaultReport(
+                                        subjectUserId = activePartner.id,
+                                        reasonCode = selectedReasonCode,
+                                        itemKind = if (isImg) "image" else "text",
+                                        itemRef = target.mediaUrl?.takeIf { it.isNotBlank() } ?: target.id,
+                                        itemText = target.text.ifBlank { reportNote.trim() },
+                                        contextKind = "dm",
+                                        messageId = target.id,
+                                        partnerId = activePartner.id
+                                    )
+                                    isSubmittingReport = false
+                                    result.onSuccess {
+                                        reportMessageTarget = null
+                                        confirmationController.show("Message reported for safety review.")
+                                    }.onFailure { err ->
+                                        reportError = err.message ?: "Could not submit report."
+                                    }
+                                }
+                            },
+                            enabled = !isSubmittingReport,
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dm_report_submit_button")
+                        ) {
+                            Text(if (isSubmittingReport) "Reporting..." else "Submit Report")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { reportMessageTarget = null },
+                            enabled = !isSubmittingReport,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
                 )
             }
         }

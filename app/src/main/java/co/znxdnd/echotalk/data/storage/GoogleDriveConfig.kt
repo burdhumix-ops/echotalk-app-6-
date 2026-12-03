@@ -28,19 +28,31 @@ object GoogleDriveConfig {
         get() = apiKey.isNotBlank()
 
     /**
-     * Builds the authenticated-by-key Drive v3 media fetch URL used to stream images/videos
-     * shared via `anyone` / `reader` permission.
+     * Builds the Drive media fetch URL used to stream images/videos shared via `anyone` / `reader`.
+     * Uses the authenticated/keyed Drive v3 `alt=media` endpoint whenever an API key or owner Bearer
+     * token is used, and optionally falls back to Drive's public download URL for friends' stories
+     * when `GOOGLE_DRIVE_API_KEY` is unset.
      */
-    fun buildDriveMediaUrl(fileId: String, overrideApiKey: String? = null): String {
+    fun buildDriveMediaUrl(
+        fileId: String,
+        overrideApiKey: String? = null,
+        usePublicExportFallback: Boolean = false
+    ): String {
         val cleanId = fileId.trim()
         if (cleanId.isEmpty()) return ""
         val resolvedKey = (overrideApiKey ?: apiKey).trim()
         val encodedId = URLEncoder.encode(cleanId, "UTF-8")
-        return if (resolvedKey.isNotBlank()) {
-            val encodedKey = URLEncoder.encode(resolvedKey, "UTF-8")
-            "https://www.googleapis.com/drive/v3/files/$encodedId?alt=media&key=$encodedKey"
-        } else {
-            "https://www.googleapis.com/drive/v3/files/$encodedId?alt=media"
+        return when {
+            resolvedKey.isNotBlank() -> {
+                val encodedKey = URLEncoder.encode(resolvedKey, "UTF-8")
+                "https://www.googleapis.com/drive/v3/files/$encodedId?alt=media&key=$encodedKey"
+            }
+            usePublicExportFallback -> {
+                "https://drive.google.com/uc?export=download&id=$encodedId"
+            }
+            else -> {
+                "https://www.googleapis.com/drive/v3/files/$encodedId?alt=media"
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
@@ -63,10 +64,13 @@ import co.znxdnd.echotalk.data.personalization.AnimationLevel
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.data.repository.StoriesRepository
+import co.znxdnd.echotalk.data.storage.DriveAuthOutcome
+import co.znxdnd.echotalk.data.storage.DriveAuthorizationRequiredException
 import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
 import co.znxdnd.echotalk.security.AppLockManager
 import co.znxdnd.echotalk.ui.components.*
+import co.znxdnd.echotalk.ui.screens.vault.VaultReasonCodes
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseLivingBackground
 import co.znxdnd.echotalk.ui.theme.SemanticColorTokens
@@ -98,6 +102,7 @@ fun SettingsScreen(
     onDismiss: () -> Unit,
     onTriggerBackdoor: () -> Unit,
     onOpenVault: () -> Unit,
+    onOpenSafetyVault: () -> Unit = {},
     onOpenEditProfile: () -> Unit = {},
     onReplayOnboarding: () -> Unit = {},
     onOpenUserGuide: () -> Unit = {}
@@ -126,11 +131,14 @@ fun SettingsScreen(
     val roomTasks by offlineQueueManager.pendingTasks.collectAsState(initial = emptyList())
 
     val isRoleGatewayUnlocked by repository.isRoleGatewayUnlocked.collectAsState()
+    val safetyReviewerRole by repository.safetyReviewerRole.collectAsState()
     val isOwner = isRoleGatewayUnlocked && currentUser.role == "owner"
+    val isSafetyReviewer = !safetyReviewerRole.isNullOrBlank()
+    val canOpenOwnerCenter = isOwner || isSafetyReviewer
     var selectedCategory by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(isOwner) {
-        if (!isOwner && selectedCategory == "owner") {
+    LaunchedEffect(canOpenOwnerCenter) {
+        if (!canOpenOwnerCenter && selectedCategory == "owner") {
             selectedCategory = null
         }
     }
@@ -286,7 +294,7 @@ fun SettingsScreen(
                     }
                 },
                 actions = {
-                    if (selectedCategory == null && isOwner) {
+                    if (selectedCategory == null && canOpenOwnerCenter) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
                             color = Color(0xFFE8A5C8).copy(alpha = 0.2f),
@@ -299,7 +307,7 @@ fun SettingsScreen(
                                 }
                         ) {
                             Text(
-                                text = "OWNER",
+                                text = if (isOwner) "OWNER" else "SAFETY",
                                 color = Color(0xFFE8A5C8),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -330,7 +338,7 @@ fun SettingsScreen(
                         isGoogleSignedIn = isGoogleSignedIn,
                         googleEmail = googleEmail,
                         activeThemeName = activeTheme.name,
-                        isOwner = isOwner,
+                        isOwner = canOpenOwnerCenter,
                         onSelectCategory = { catId ->
                             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
                             selectedCategory = catId
@@ -542,9 +550,15 @@ fun SettingsScreen(
                                     users = users,
                                     isOffline = isOffline,
                                     repository = repository,
+                                    isOwner = isOwner,
+                                    isSafetyReviewer = isSafetyReviewer,
                                     onOpenVault = {
                                         onDismiss()
                                         onOpenVault()
+                                    },
+                                    onOpenSafetyVault = {
+                                        onDismiss()
+                                        onOpenSafetyVault()
                                     }
                                 )
                             }
@@ -1008,14 +1022,31 @@ fun SettingsScreen(
     if (showReportUserDialog) {
         var targetUser by remember { mutableStateOf("") }
         var reason by remember { mutableStateOf("") }
+        var selectedReasonCode by remember { mutableStateOf(VaultReasonCodes.REPORTABLE.first().code) }
+        var isSubmittingReport by remember { mutableStateOf(false) }
+        var reportError by remember { mutableStateOf<String?>(null) }
         AlertDialog(
-            onDismissRequest = { showReportUserDialog = false },
+            onDismissRequest = { if (!isSubmittingReport) showReportUserDialog = false },
             modifier = Modifier.imePadding(),
             containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
             title = { Text("Report User", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Submit safety concerns or abusive behavior directly to moderators:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Submit safety concerns directly to the Safety Review Vault:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VaultReasonCodes.REPORTABLE.forEach { rc ->
+                            FilterChip(
+                                selected = selectedReasonCode == rc.code,
+                                onClick = { selectedReasonCode = rc.code },
+                                label = { Text(rc.label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
                     OutlinedTextField(
                         value = targetUser,
                         onValueChange = { targetUser = it },
@@ -1025,26 +1056,57 @@ fun SettingsScreen(
                     )
                     OutlinedTextField(
                         value = reason,
-                        onValueChange = { reason = it },
+                        onValueChange = { if (it.length <= 500) reason = it },
                         label = { Text("Reason for report") },
                         modifier = Modifier.fillMaxWidth(),
                         minLines = 3
                     )
+                    if (!reportError.isNullOrBlank()) {
+                        Text(
+                            text = reportError!!,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showReportUserDialog = false
-                        Toast.makeText(context, "Report submitted to EchoTalk Trust & Safety team", Toast.LENGTH_LONG).show()
+                        isSubmittingReport = true
+                        reportError = null
+                        coroutineScope.launch {
+                            val result = repository.submitSafetyVaultReport(
+                                subjectUserId = null,
+                                subjectIdentifier = targetUser,
+                                reasonCode = selectedReasonCode,
+                                itemKind = "text",
+                                itemRef = "profile:${targetUser.trim()}",
+                                itemText = reason.trim().ifBlank { "Safety report from Settings for ${targetUser.trim()}" },
+                                contextKind = "profile"
+                            )
+                            isSubmittingReport = false
+                            result.onSuccess {
+                                showReportUserDialog = false
+                                Toast.makeText(context, "Report submitted to Safety Review Vault.", Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                reportError = err.message ?: "Could not submit report."
+                            }
+                        }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.redRejected)
+                    enabled = !isSubmittingReport && targetUser.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = semanticColors.redRejected),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text("Submit Report", color = Color.White)
+                    Text(if (isSubmittingReport) "Submitting..." else "Submit Report", color = Color.White)
                 }
             },
             dismissButton = {
-                OutlinedButton(onClick = { showReportUserDialog = false }) {
+                OutlinedButton(
+                    onClick = { showReportUserDialog = false },
+                    enabled = !isSubmittingReport,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Cancel")
                 }
             }
@@ -2321,6 +2383,135 @@ private fun SettingsStoragePage(
     val coroutineScope = rememberCoroutineScope()
     val storiesRepository = remember(context) { StoriesRepository.getInstance(context) }
     val pendingStoryCleanups by storiesRepository.pendingCleanupCount.collectAsState()
+    val driveManager = remember(context) { DriveManager.getInstance(context) }
+    val driveAccessToken by driveManager.accessToken.collectAsState()
+    val isDriveAuthorized = !driveAccessToken.isNullOrBlank()
+    var isDriveActionRunning by remember { mutableStateOf(false) }
+    var pendingDriveAction by remember { mutableStateOf<String?>(null) }
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val actionToRun = pendingDriveAction
+        pendingDriveAction = null
+        if (result.resultCode == Activity.RESULT_OK) {
+            val tokenRes = driveManager.handleAuthorizationResultIntent(result.data)
+            tokenRes.onSuccess {
+                when (actionToRun) {
+                    "backup" -> {
+                        isDriveActionRunning = true
+                        coroutineScope.launch {
+                            val res = repository.backupToDriveResult(context)
+                            isDriveActionRunning = false
+                            res.onSuccess {
+                                Toast.makeText(context, "Backed up to Google Drive", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Google Drive backup failed", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    "restore" -> {
+                        isDriveActionRunning = true
+                        coroutineScope.launch {
+                            val res = repository.restoreChatHistoryFromDriveResult(context)
+                            isDriveActionRunning = false
+                            res.onSuccess { mergeResult ->
+                                if (mergeResult != null) {
+                                    Toast.makeText(context, "Restored chats from cloud", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "No remote backup found", Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Google Drive restore failed", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                    else -> Toast.makeText(context, "Google Drive connected", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.message ?: "Google Drive permission was not granted.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            Toast.makeText(context, "Google Drive authorization canceled.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun executeBackup() {
+        if (isDriveActionRunning) return
+        isDriveActionRunning = true
+        coroutineScope.launch {
+            val result = repository.backupToDriveResult(context)
+            isDriveActionRunning = false
+            result.onSuccess {
+                Toast.makeText(context, "Backed up to Google Drive", Toast.LENGTH_SHORT).show()
+            }.onFailure { err ->
+                val sender = (err as? DriveAuthorizationRequiredException)?.intentSender
+                if (sender != null) {
+                    pendingDriveAction = "backup"
+                    driveAuthLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                } else {
+                    Toast.makeText(
+                        context,
+                        err.message ?: "Google Drive backup failed",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    fun executeRestore() {
+        if (isDriveActionRunning) return
+        isDriveActionRunning = true
+        coroutineScope.launch {
+            val result = repository.restoreChatHistoryFromDriveResult(context)
+            isDriveActionRunning = false
+            result.onSuccess { mergeResult ->
+                if (mergeResult != null) {
+                    Toast.makeText(context, "Restored chats from cloud", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "No remote backup found", Toast.LENGTH_SHORT).show()
+                }
+            }.onFailure { err ->
+                val sender = (err as? DriveAuthorizationRequiredException)?.intentSender
+                if (sender != null) {
+                    pendingDriveAction = "restore"
+                    driveAuthLauncher.launch(IntentSenderRequest.Builder(sender).build())
+                } else {
+                    Toast.makeText(
+                        context,
+                        err.message ?: "Google Drive restore failed",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+    }
+
+    fun startAuthorizedDriveAction(action: String) {
+        if (isDriveActionRunning) return
+        coroutineScope.launch {
+            when (val auth = driveManager.requestOrCheckAuthorization()) {
+                is DriveAuthOutcome.Authorized -> {
+                    when (action) {
+                        "backup" -> executeBackup()
+                        "restore" -> executeRestore()
+                    }
+                }
+                is DriveAuthOutcome.NeedsConsent -> {
+                    pendingDriveAction = action
+                    driveAuthLauncher.launch(IntentSenderRequest.Builder(auth.intentSender).build())
+                }
+                is DriveAuthOutcome.Failed -> {
+                    Toast.makeText(context, auth.message, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
         item {
@@ -2342,19 +2533,31 @@ private fun SettingsStoragePage(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(if (isGoogleSignedIn) semanticTokens.success.copy(alpha = 0.2f) else semanticColors.neutralInactive.copy(alpha = 0.2f))
+                                .background(
+                                    if (isDriveAuthorized || isGoogleSignedIn) semanticTokens.success.copy(alpha = 0.2f)
+                                    else semanticColors.neutralInactive.copy(alpha = 0.2f)
+                                )
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                if (isGoogleSignedIn) "Connected" else "Not Linked",
+                                when {
+                                    isDriveAuthorized -> "Connected"
+                                    isGoogleSignedIn -> "Consent Needed"
+                                    else -> "Not Linked"
+                                },
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isGoogleSignedIn) semanticTokens.success else semanticColors.neutralInactive
+                                color = if (isDriveAuthorized || isGoogleSignedIn) semanticTokens.success else semanticColors.neutralInactive
                             )
                         }
                     }
                     Text(
-                        text = if (isGoogleSignedIn) "Account: ${googleEmail ?: "Active"}" else "Sign in with Google to enable silent encrypted backups to your appDataFolder.",
+                        text = when {
+                            isDriveAuthorized && !googleEmail.isNullOrBlank() -> "Authorized for $googleEmail (appDataFolder)"
+                            isDriveAuthorized -> "Google Drive appDataFolder authorized"
+                            isGoogleSignedIn -> "Account: ${googleEmail ?: "Active"} — Tap Back Up or Restore to authorize Google Drive."
+                            else -> "Authorize Google Drive to enable private backups in your appDataFolder."
+                        },
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -2364,34 +2567,30 @@ private fun SettingsStoragePage(
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
+                            enabled = !isDriveActionRunning,
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                coroutineScope.launch {
-                                    repository.backupToDriveSilent(context)
-                                    Toast.makeText(context, "Backed up to Google Drive", Toast.LENGTH_SHORT).show()
-                                }
+                                startAuthorizedDriveAction("backup")
                             },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("drive_backup_button")
                         ) {
                             Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Back Up Chats", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(if (isDriveActionRunning) "Working..." else "Back Up Chats", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
+                            enabled = !isDriveActionRunning,
                             onClick = {
                                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                                coroutineScope.launch {
-                                    val res = repository.restoreChatHistoryFromDrive(context)
-                                    if (res != null) {
-                                        Toast.makeText(context, "Restored chats from cloud", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        Toast.makeText(context, "No remote backup found", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
+                                startAuthorizedDriveAction("restore")
                             },
                             shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("drive_restore_button")
                         ) {
                             Icon(Icons.Default.CloudDownload, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
@@ -2914,7 +3113,10 @@ private fun SettingsOwnerPage(
     users: List<co.znxdnd.echotalk.data.model.User>,
     isOffline: Boolean,
     repository: EchoTalkRepository,
-    onOpenVault: () -> Unit
+    isOwner: Boolean,
+    isSafetyReviewer: Boolean,
+    onOpenVault: () -> Unit,
+    onOpenSafetyVault: () -> Unit
 ) {
     val view = LocalView.current
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxSize()) {
@@ -2927,99 +3129,122 @@ private fun SettingsOwnerPage(
             ) {
                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Owner Command Center", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFFE8A5C8))
-                    Text("Direct control over user verification, secret quarantine vault, and network pipelines.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Moderation & safety operations portal.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
-        item {
-            Text("User Verification Manager", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-            Text("Toggle verified blue tick badge instantly for members:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        items(users.filter { it.id != currentUser.id }) { member ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
-            ) {
-                Row(
+        if (isSafetyReviewer) {
+            item {
+                Button(
+                    onClick = onOpenSafetyVault,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .heightIn(min = 48.dp)
+                        .testTag("owner_open_safety_vault_button")
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primaryContainer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(member.name.take(1), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                        Column {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(member.name, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                if (member.isVerified) {
-                                    BlueTickBadge(size = 12.dp)
-                                }
-                            }
-                            Text(member.handle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Switch(
-                        checked = member.isVerified,
-                        onCheckedChange = { verified ->
-                            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-                            repository.adminSetVerification(currentUser.id, member.id, verified)
-                        }
+                    Icon(
+                        imageVector = Icons.Default.VerifiedUser,
+                        contentDescription = "Open Safety Review Vault",
+                        modifier = Modifier.size(18.dp)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Safety Review Vault", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
-        item {
-            Button(
-                onClick = onOpenVault,
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Security, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Inspect Owner Quarantine Vault", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        if (isOwner) {
+            item {
+                Text("User Verification Manager", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Text("Toggle verified blue tick badge instantly for members:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-        }
-        item {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, MaterialTheme.colorScheme.surfaceVariant)
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            items(users.filter { it.id != currentUser.id }) { member ->
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Simulated Offline Mode", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            text = if (isOffline) "Device offline: writes stored in SQLite with 0ms latency" else "Device online: live socket network sync active",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(member.name.take(1), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            }
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(member.name, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    if (member.isVerified) {
+                                        BlueTickBadge(size = 12.dp)
+                                    }
+                                }
+                                Text(member.handle, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Switch(
+                            checked = member.isVerified,
+                            onCheckedChange = { verified ->
+                                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                                repository.adminSetVerification(currentUser.id, member.id, verified)
+                            }
                         )
                     }
-                    Switch(
-                        checked = isOffline,
-                        onCheckedChange = {
-                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                            repository.toggleOfflineMode()
+                }
+            }
+            item {
+                Button(
+                    onClick = onOpenVault,
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Security, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Inspect Owner Quarantine Vault", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = echoAdaptiveSurfaceColor(AuroraGlassTint.VIOLET, MaterialTheme.colorScheme.surfaceVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Simulated Offline Mode", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (isOffline) "Device offline: writes stored in SQLite with 0ms latency" else "Device online: live socket network sync active",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
-                    )
+                        Switch(
+                            checked = isOffline,
+                            onCheckedChange = {
+                                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                                repository.toggleOfflineMode()
+                            }
+                        )
+                    }
                 }
             }
         }

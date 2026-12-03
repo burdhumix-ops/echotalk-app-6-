@@ -41,6 +41,7 @@ data class ProfileDto(
     @SerialName("profile_completed") val profileCompleted: Boolean = false,
     @SerialName("onboarding_completed") val onboardingCompleted: Boolean = false,
     @SerialName("likes_count") val likesCount: Int = 0,
+    @SerialName("account_state") val accountState: String = "active",
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("updated_at") val updatedAt: String? = null
 )
@@ -157,7 +158,10 @@ data class RoomMessageDto(
     val reactions: Map<String, Int> = emptyMap(),
     @SerialName("user_reactions") val userReactions: Map<String, List<String>> = emptyMap(),
     @SerialName("created_at") val createdAt: String? = null,
-    @SerialName("expires_at") val expiresAt: String? = null
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("safety_case_id") val safetyCaseId: String? = null,
+    @SerialName("safety_blurred") val safetyBlurred: Boolean = false,
+    @SerialName("safety_removed") val safetyRemoved: Boolean = false
 )
 
 @Serializable
@@ -225,7 +229,10 @@ data class DirectMessageDto(
     @SerialName("created_at") val createdAt: String? = null,
     @SerialName("expires_at") val expiresAt: String? = null,
     @SerialName("edited_at") val editedAt: String? = null,
-    @SerialName("unsent_at") val unsentAt: String? = null
+    @SerialName("unsent_at") val unsentAt: String? = null,
+    @SerialName("safety_case_id") val safetyCaseId: String? = null,
+    @SerialName("safety_blurred") val safetyBlurred: Boolean = false,
+    @SerialName("safety_removed") val safetyRemoved: Boolean = false
 )
 
 @Serializable
@@ -490,7 +497,8 @@ object SupabaseMappers {
             verificationStatus = verificationStatus,
             onboardingCompleted = onboardingCompleted,
             profileCompleted = profileCompleted,
-            lastSeenAtMillis = visibleLastSeen
+            lastSeenAtMillis = visibleLastSeen,
+            accountState = accountState
         )
     }
 
@@ -535,10 +543,11 @@ object SupabaseMappers {
         return ChatMessage(
             id = id ?: clientMsgId ?: "rm-${System.currentTimeMillis()}",
             sender = senderName,
-            text = cleanedContent,
+            text = if (safetyRemoved) "[Media removed by Safety Review]" else cleanedContent,
             timestamp = formatDisplayTime(createdAt),
             status = "delivered",
-            mediaUrl = mediaUrl,
+            mediaUrl = if (safetyRemoved) null else mediaUrl,
+            isDoodle = messageType == "doodle" || (messageType == "image" && (mediaUrl != null || safetyRemoved)),
             isAudio = messageType == "audio",
             audioDuration = audioDuration,
             isChallenge = parsedChallenge != null,
@@ -549,7 +558,10 @@ object SupabaseMappers {
             replyToId = replyToId,
             replyToSender = replyToSender,
             replyToText = replyToText,
-            userReactions = userReactions
+            userReactions = userReactions,
+            safetyCaseId = safetyCaseId,
+            safetyBlurred = safetyBlurred && !safetyRemoved,
+            safetyRemoved = safetyRemoved
         )
     }
 
@@ -564,13 +576,13 @@ object SupabaseMappers {
         return ChatMessage(
             id = id ?: clientMsgId ?: "dm-$createdMs",
             sender = senderName,
-            text = content,
+            text = if (safetyRemoved) "[Media removed by Safety Review]" else content,
             timestamp = formatDisplayTime(createdAt),
             status = mappedStatus,
             isViewOnce = isViewOnce,
             viewed = viewed,
             isDoodle = messageType == "doodle",
-            mediaUrl = mediaUrl,
+            mediaUrl = if (safetyRemoved) null else mediaUrl,
             isAudio = messageType == "audio",
             audioDuration = audioDuration,
             audioWaveform = audioWaveform,
@@ -593,14 +605,17 @@ object SupabaseMappers {
             reactions = reactions,
             isSticker = messageType == "sticker",
             isGif = messageType == "gif",
-            stickerPackId = stickerPackId,
+                    stickerPackId = stickerPackId,
             isForwarded = isForwarded,
             forwardedFrom = forwardedFrom,
             replyToId = replyToId,
             replyToSender = replyToSender,
             replyToText = replyToText,
             timestampMillis = createdMs,
-            expiresAtMillis = expiresMs
+            expiresAtMillis = expiresMs,
+            safetyCaseId = safetyCaseId,
+            safetyBlurred = safetyBlurred && !safetyRemoved,
+            safetyRemoved = safetyRemoved
         )
     }
 

@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -24,6 +25,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -591,50 +593,77 @@ fun TelegramChatBubble(
 
                         // DOODLE CANVAS ARTWORK
                         else if (message.isDoodle) {
-                            Column(
-                                modifier = Modifier.padding(bottom = 4.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Default.Brush,
-                                        contentDescription = null,
-                                        tint = if (isMe) Color.White else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "🎨 Studio Artwork",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = textColor
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                val doodleUrl = message.mediaUrl
-                                val hasRealDoodle = !doodleUrl.isNullOrBlank() &&
-                                    (doodleUrl.startsWith("/") || doodleUrl.startsWith("http") || doodleUrl.startsWith("content://") || doodleUrl.startsWith("file://"))
-                                Box(
+                            if (message.safetyRemoved) {
+                                Text(
+                                    text = "[Media removed by Safety Review]",
+                                    color = metaColor,
+                                    fontSize = 12.sp,
                                     modifier = Modifier
-                                        .size(width = 210.dp, height = 140.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(Color.Black.copy(alpha = 0.25f)),
-                                    contentAlignment = Alignment.Center
+                                        .padding(vertical = 4.dp)
+                                        .testTag("bubble_safety_removed_text")
+                                )
+                            } else {
+                                var recipientRevealedDoodle by remember(message.id) { mutableStateOf(false) }
+                                val shouldBlurDoodle = message.safetyBlurred && !isMe && !recipientRevealedDoodle
+                                Column(
+                                    modifier = Modifier.padding(bottom = 4.dp)
                                 ) {
-                                    if (hasRealDoodle) {
-                                        AsyncImage(
-                                            model = if (doodleUrl!!.startsWith("/")) java.io.File(doodleUrl) else doodleUrl,
-                                            contentDescription = message.text,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxSize()
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Brush,
+                                            contentDescription = null,
+                                            tint = if (isMe) Color.White else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                    } else {
                                         Text(
-                                            text = "🖌️ Custom Drawing",
-                                            color = Color.White.copy(alpha = 0.8f),
-                                            fontSize = 11.sp
+                                            text = "🎨 Studio Artwork",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
                                         )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    val doodleUrl = message.mediaUrl
+                                    val hasRealDoodle = !doodleUrl.isNullOrBlank() &&
+                                        (doodleUrl.startsWith("/") || doodleUrl.startsWith("http") || doodleUrl.startsWith("content://") || doodleUrl.startsWith("file://"))
+                                    Box(
+                                        modifier = Modifier
+                                            .size(width = 210.dp, height = 140.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color.Black.copy(alpha = 0.25f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (hasRealDoodle) {
+                                            AsyncImage(
+                                                model = if (doodleUrl!!.startsWith("/")) java.io.File(doodleUrl) else doodleUrl,
+                                                contentDescription = message.text,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = if (shouldBlurDoodle) {
+                                                    Modifier.fillMaxSize().blur(22.dp)
+                                                } else {
+                                                    Modifier.fillMaxSize()
+                                                }
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "🖌️ Custom Drawing",
+                                                color = Color.White.copy(alpha = 0.8f),
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        if (shouldBlurDoodle) {
+                                            Button(
+                                                onClick = { recipientRevealedDoodle = true },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("bubble_safety_view_button")
+                                            ) {
+                                                Text("View")
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -797,62 +826,95 @@ fun TelegramChatBubble(
 
                         // STANDARD / STUDIO PHOTO + TEXT MESSAGE WITH EMBEDDED TIMESTAMP & TICKS
                         else {
-                            val photoUrl = message.mediaUrl
-                            val hasRealPhoto = !photoUrl.isNullOrBlank() &&
-                                (photoUrl.startsWith("/") || photoUrl.startsWith("http") || photoUrl.startsWith("content://") || photoUrl.startsWith("file://"))
-                            if (hasRealPhoto) {
-                                SubcomposeAsyncImage(
-                                    model = if (photoUrl!!.startsWith("/")) java.io.File(photoUrl) else photoUrl,
-                                    contentDescription = message.text,
-                                    contentScale = ContentScale.Crop,
+                            if (message.safetyRemoved) {
+                                Text(
+                                    text = "[Media removed by Safety Review]",
+                                    color = metaColor,
+                                    fontSize = messageTextSizeSp.sp,
+                                    lineHeight = (messageTextSizeSp + 5f).sp,
                                     modifier = Modifier
-                                        .widthIn(max = 240.dp)
-                                        .height(170.dp)
-                                        .clip(RoundedCornerShape(12.dp)),
-                                    loading = {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.25f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(22.dp),
-                                                strokeWidth = 2.dp,
-                                                color = if (isMe) Color.White else MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    },
-                                    error = {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(MaterialTheme.colorScheme.surfaceVariant),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.BrokenImage,
-                                                contentDescription = "Media unavailable",
-                                                tint = metaColor
-                                            )
+                                        .padding(bottom = 2.dp)
+                                        .testTag("bubble_safety_removed_text")
+                                )
+                            } else {
+                                val photoUrl = message.mediaUrl
+                                val hasRealPhoto = !photoUrl.isNullOrBlank() &&
+                                    (photoUrl.startsWith("/") || photoUrl.startsWith("http") || photoUrl.startsWith("content://") || photoUrl.startsWith("file://"))
+                                if (hasRealPhoto) {
+                                    var recipientRevealedPhoto by remember(message.id) { mutableStateOf(false) }
+                                    val shouldBlurPhoto = message.safetyBlurred && !isMe && !recipientRevealedPhoto
+                                    Box(
+                                        modifier = Modifier
+                                            .widthIn(max = 240.dp)
+                                            .height(170.dp)
+                                            .clip(RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        SubcomposeAsyncImage(
+                                            model = if (photoUrl!!.startsWith("/")) java.io.File(photoUrl) else photoUrl,
+                                            contentDescription = message.text,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = if (shouldBlurPhoto) {
+                                                Modifier.fillMaxSize().blur(24.dp)
+                                            } else {
+                                                Modifier.fillMaxSize()
+                                            },
+                                            loading = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.25f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(22.dp),
+                                                        strokeWidth = 2.dp,
+                                                        color = if (isMe) Color.White else MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            },
+                                            error = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.BrokenImage,
+                                                        contentDescription = "Media unavailable",
+                                                        tint = metaColor
+                                                    )
+                                                }
+                                            }
+                                        )
+                                        if (shouldBlurPhoto) {
+                                            Button(
+                                                onClick = { recipientRevealedPhoto = true },
+                                                modifier = Modifier
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("bubble_safety_view_button")
+                                            ) {
+                                                Text("View")
+                                            }
                                         }
                                     }
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                            }
-                            val renderedBodyText = if (message.replyToSender.isNullOrBlank() && displayedText.startsWith("Replying to ")) {
-                                val newlineIdx = displayedText.indexOf('\n')
-                                if (newlineIdx > 0 && newlineIdx + 1 < displayedText.length) {
-                                    displayedText.substring(newlineIdx + 1)
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                }
+                                val renderedBodyText = if (message.replyToSender.isNullOrBlank() && displayedText.startsWith("Replying to ")) {
+                                    val newlineIdx = displayedText.indexOf('\n')
+                                    if (newlineIdx > 0 && newlineIdx + 1 < displayedText.length) {
+                                        displayedText.substring(newlineIdx + 1)
+                                    } else displayedText
                                 } else displayedText
-                            } else displayedText
-                            Text(
-                                text = renderedBodyText,
-                                color = textColor,
-                                fontSize = messageTextSizeSp.sp,
-                                lineHeight = (messageTextSizeSp + 5f).sp,
-                                modifier = Modifier.padding(bottom = 2.dp)
-                            )
+                                Text(
+                                    text = renderedBodyText,
+                                    color = textColor,
+                                    fontSize = messageTextSizeSp.sp,
+                                    lineHeight = (messageTextSizeSp + 5f).sp,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
                         }
 
                         // Embedded Lower-Right Metadata (Timestamp + Checkmarks at end of group or urgent states)

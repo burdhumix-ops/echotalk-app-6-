@@ -88,6 +88,16 @@ class SupabaseAuthService private constructor(private val context: Context) {
                     displayName = it.userMetadata?.get("full_name")?.toString()?.trim('"')
                 )
             }
+            if (mapped != null) {
+                val stateResult = runCatching {
+                    SupabaseSocialRepository.getInstance().checkMyAccountState().getOrNull()
+                }.getOrNull()
+                if (stateResult == "disabled_under_review" || stateResult == "permanently_blocked") {
+                    runCatching { client.auth.signOut() }
+                    _currentUser.value = null
+                    return@withContext null
+                }
+            }
             _currentUser.value = mapped
             mapped
         } catch (e: Exception) {
@@ -146,6 +156,12 @@ class SupabaseAuthService private constructor(private val context: Context) {
                 email = user.email,
                 displayName = user.userMetadata?.get("full_name")?.toString()?.trim('"')
             )
+            val stateCheck = SupabaseSocialRepository.getInstance().checkMyAccountState().getOrNull()
+            if (stateCheck == "disabled_under_review" || stateCheck == "permanently_blocked") {
+                runCatching { client.auth.signOut() }
+                _currentUser.value = null
+                return@withContext Result.failure(SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE))
+            }
             _currentUser.value = mapped
             Result.success(mapped)
         } catch (e: Exception) {
@@ -211,6 +227,12 @@ class SupabaseAuthService private constructor(private val context: Context) {
                 email = importedUser?.email, // Never returned by Edge Function; populated only if session includes it
                 displayName = resolvedDisplayName
             )
+            val stateCheck = SupabaseSocialRepository.getInstance().checkMyAccountState().getOrNull()
+            if (stateCheck == "disabled_under_review" || stateCheck == "permanently_blocked") {
+                runCatching { client.auth.signOut() }
+                _currentUser.value = null
+                return@withContext Result.failure(SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE))
+            }
             _currentUser.value = mapped
             Result.success(mapped)
         } catch (e: RestException) {
@@ -272,6 +294,12 @@ class SupabaseAuthService private constructor(private val context: Context) {
                 email = user.email ?: fallbackEmail,
                 displayName = user.userMetadata?.get("full_name")?.toString()?.trim('"') ?: fallbackName
             )
+            val stateCheck = SupabaseSocialRepository.getInstance().checkMyAccountState().getOrNull()
+            if (stateCheck == "disabled_under_review" || stateCheck == "permanently_blocked") {
+                runCatching { client.auth.signOut() }
+                _currentUser.value = null
+                return@withContext Result.failure(SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE))
+            }
             _currentUser.value = mapped
             Result.success(mapped)
         } catch (e: Exception) {
@@ -386,10 +414,15 @@ class SupabaseAuthService private constructor(private val context: Context) {
         }
     }
 
-    private fun parseEdgeFunctionFailure(statusCode: Int, bodyText: String): Exception {
+    internal fun parseEdgeFunctionFailure(statusCode: Int, bodyText: String): Exception {
         val parsed = runCatching {
             SupabaseClientProvider.json.parseToJsonElement(bodyText).jsonObject
         }.getOrNull()
+        val code = parsed?.get("code")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val errMsg = parsed?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
+        if (statusCode == 403 || code == "account_unavailable" || errMsg.contains("account_unavailable", ignoreCase = true) || errMsg.contains("This account is unavailable", ignoreCase = true)) {
+            return SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE)
+        }
         val retryAfter = parsed?.get("retry_after")?.jsonPrimitive?.longOrNull
         if (statusCode == 429 || (retryAfter != null && retryAfter > 0L)) {
             val sec = (retryAfter ?: 60L).coerceAtLeast(1L)
@@ -401,6 +434,9 @@ class SupabaseAuthService private constructor(private val context: Context) {
     private fun parseRestExceptionFailure(e: RestException): Exception {
         val raw = e.description ?: e.message.orEmpty()
         val statusCode = e.statusCode
+        if (statusCode == 403 || raw.contains("account_unavailable", ignoreCase = true) || raw.contains("This account is unavailable", ignoreCase = true)) {
+            return SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE, e)
+        }
         if (statusCode == 429 || raw.contains("retry_after", ignoreCase = true) || raw.contains("Too many", ignoreCase = true)) {
             val retryMatch = Regex("\"retry_after\"\\s*:\\s*(\\d+)").find(raw)
             val sec = retryMatch?.groupValues?.getOrNull(1)?.toLongOrNull()?.coerceAtLeast(1L) ?: 60L

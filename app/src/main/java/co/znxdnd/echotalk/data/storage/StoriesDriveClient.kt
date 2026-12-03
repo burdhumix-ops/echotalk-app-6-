@@ -66,12 +66,22 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
         private const val CHUNK_SIZE_BYTES = 256 * 1024 // Drive resumable upload multiple of 256 KB
     }
 
-    private val httpClient: OkHttpClient by lazy {
+    private val defaultHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(25, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(60, TimeUnit.SECONDS)
             .build()
+    }
+
+    @Volatile
+    private var httpClientOverride: OkHttpClient? = null
+
+    private val httpClient: OkHttpClient
+        get() = httpClientOverride ?: defaultHttpClient
+
+    internal fun setHttpClientForTesting(client: OkHttpClient?) {
+        httpClientOverride = client
     }
 
     @Volatile
@@ -87,39 +97,44 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
         }
     }
 
-    suspend fun requestOrCheckAuthorization(): DriveAuthOutcome = withContext(Dispatchers.Main) {
-        suspendCancellableCoroutine { cont ->
-            val request = AuthorizationRequest.builder()
-                .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_FILE)))
-                .build()
-            Identity.getAuthorizationClient(context)
-                .authorize(request)
-                .addOnSuccessListener { result ->
-                    if (result.hasResolution()) {
-                        val pendingIntent = result.pendingIntent
-                        if (pendingIntent != null) {
-                            cont.resume(DriveAuthOutcome.NeedsConsent(pendingIntent.intentSender))
+    suspend fun requestOrCheckAuthorization(): DriveAuthOutcome {
+        if ("robolectric".equals(android.os.Build.FINGERPRINT, ignoreCase = true)) {
+            return DriveAuthOutcome.Failed("Google Drive authorization is unavailable in Robolectric.")
+        }
+        return kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+            suspendCancellableCoroutine { cont ->
+                val request = AuthorizationRequest.builder()
+                    .setRequestedScopes(listOf(Scope(SCOPE_DRIVE_FILE)))
+                    .build()
+                Identity.getAuthorizationClient(context)
+                    .authorize(request)
+                    .addOnSuccessListener { result ->
+                        if (result.hasResolution()) {
+                            val pendingIntent = result.pendingIntent
+                            if (pendingIntent != null) {
+                                cont.resume(DriveAuthOutcome.NeedsConsent(pendingIntent.intentSender))
+                            } else {
+                                cont.resume(DriveAuthOutcome.Failed("Google Drive authorization required."))
+                            }
                         } else {
-                            cont.resume(DriveAuthOutcome.Failed("Google Drive authorization required."))
-                        }
-                    } else {
-                        val token = result.accessToken
-                        if (!token.isNullOrBlank()) {
-                            cacheAuthorizedToken(token)
-                            cont.resume(DriveAuthOutcome.Authorized(token))
-                        } else {
-                            cont.resume(DriveAuthOutcome.Failed("Google Drive returned no access token."))
+                            val token = result.accessToken
+                            if (!token.isNullOrBlank()) {
+                                cacheAuthorizedToken(token)
+                                cont.resume(DriveAuthOutcome.Authorized(token))
+                            } else {
+                                cont.resume(DriveAuthOutcome.Failed("Google Drive returned no access token."))
+                            }
                         }
                     }
-                }
-                .addOnFailureListener { err ->
-                    cont.resume(
-                        DriveAuthOutcome.Failed(
-                            err.localizedMessage ?: "Google Drive authorization unavailable on this device."
+                    .addOnFailureListener { err ->
+                        cont.resume(
+                            DriveAuthOutcome.Failed(
+                                err.localizedMessage ?: "Google Drive authorization unavailable on this device."
+                            )
                         )
-                    )
-                }
-        }
+                    }
+            }
+        } ?: DriveAuthOutcome.Failed("Google Drive authorization timed out.")
     }
 
     fun handleAuthorizationResultIntent(data: Intent?): Result<String> {
@@ -152,6 +167,43 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
         }
     }
 
+    private suspend fun resolveTokenOrThrow(missingMessage: String): String {
+        val current = cachedToken
+        val ageMs = System.currentTimeMillis() - cachedTokenFetchedAtMs
+        if (!current.isNullOrBlank() && ageMs < 40L * 60L * 1000L) {
+            return current
+        }
+        return when (val outcome = requestOrCheckAuthorization()) {
+            is DriveAuthOutcome.Authorized -> outcome.accessToken
+            is DriveAuthOutcome.NeedsConsent -> throw DriveAuthorizationRequiredException(
+                missingMessage,
+                outcome.intentSender
+            )
+            is DriveAuthOutcome.Failed -> throw DriveAuthorizationRequiredException(outcome.message)
+        }
+    }
+
+    private suspend fun <T> executeWithAuthRetry(
+        missingMessage: String,
+        block: (token: String) -> T
+    ): T {
+        val initialToken = resolveTokenOrThrow(missingMessage)
+        return try {
+            block(initialToken)
+        } catch (authEx: DriveAuthorizationRequiredException) {
+            clearSessionToken()
+            val refreshed = when (val outcome = requestOrCheckAuthorization()) {
+                is DriveAuthOutcome.Authorized -> outcome.accessToken
+                is DriveAuthOutcome.NeedsConsent -> throw DriveAuthorizationRequiredException(
+                    authEx.message ?: missingMessage,
+                    outcome.intentSender
+                )
+                is DriveAuthOutcome.Failed -> throw authEx
+            }
+            block(refreshed)
+        }
+    }
+
     override suspend fun uploadStoryFile(
         file: File,
         mimeType: String,
@@ -159,64 +211,67 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
         onProgress: (Float) -> Unit
     ): Result<DriveUploadedFile> = withContext(Dispatchers.IO) {
         runCatching {
-            val token = getAccessTokenSilently()
-                ?: throw IllegalStateException("Google Drive authorization is required before uploading a story.")
             if (!file.exists() || file.length() <= 0L) {
                 throw IllegalStateException("Story media file is missing.")
             }
 
-            onProgress(0.05f)
-            val folderId = findOrCreateStoriesFolder(token)
-            onProgress(0.12f)
+            executeWithAuthRetry("Google Drive authorization is required before uploading a story.") { token ->
+                onProgress(0.05f)
+                val folderId = findOrCreateStoriesFolder(token)
+                onProgress(0.12f)
 
-            val sessionUri = initiateResumableUpload(
-                token = token,
-                folderId = folderId,
-                fileName = fileName,
-                mimeType = mimeType,
-                totalBytes = file.length()
-            )
+                val sessionUri = initiateResumableUpload(
+                    token = token,
+                    folderId = folderId,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    totalBytes = file.length()
+                )
 
-            val fileId = uploadFileInChunks(
-                sessionUri = sessionUri,
-                file = file,
-                mimeType = mimeType,
-                onProgress = { uploadFraction ->
-                    onProgress(0.12f + uploadFraction * 0.78f)
-                }
-            )
+                val fileId = uploadFileInChunks(
+                    sessionUri = sessionUri,
+                    file = file,
+                    mimeType = mimeType,
+                    onProgress = { uploadFraction ->
+                        onProgress(0.12f + uploadFraction * 0.78f)
+                    }
+                )
 
-            onProgress(0.92f)
-            val permissionId = setAnyoneReaderPermission(token, fileId)
-            onProgress(1.0f)
+                onProgress(0.92f)
+                val permissionId = setAnyoneReaderPermission(token, fileId)
+                onProgress(1.0f)
 
-            DriveUploadedFile(fileId = fileId, permissionId = permissionId)
+                DriveUploadedFile(fileId = fileId, permissionId = permissionId)
+            }
         }
     }
 
     override suspend fun revokePublicPermission(fileId: String, permissionId: String?): Result<Unit> =
         withContext(Dispatchers.IO) {
             runCatching {
-                val token = getAccessTokenSilently()
-                    ?: throw IllegalStateException("Drive authorization required to revoke link permission.")
+                executeWithAuthRetry("Drive authorization required to revoke link permission.") { token ->
+                    val targetIds: List<String> = if (!permissionId.isNullOrBlank()) {
+                        listOf(permissionId)
+                    } else {
+                        listAnyonePermissionIds(token, fileId)
+                    }
 
-                val targetIds: List<String> = if (!permissionId.isNullOrBlank()) {
-                    listOf(permissionId)
-                } else {
-                    listAnyonePermissionIds(token, fileId)
-                }
-
-                for (permId in targetIds) {
-                    val encodedFile = URLEncoder.encode(fileId, "UTF-8")
-                    val encodedPerm = URLEncoder.encode(permId, "UTF-8")
-                    val req = Request.Builder()
-                        .url("https://www.googleapis.com/drive/v3/files/$encodedFile/permissions/$encodedPerm")
-                        .delete()
-                        .addHeader("Authorization", "Bearer $token")
-                        .build()
-                    httpClient.newCall(req).execute().use { resp ->
-                        if (!resp.isSuccessful && resp.code != 404) {
-                            throw IllegalStateException("Drive revoke permission failed (${resp.code})")
+                    for (permId in targetIds) {
+                        val encodedFile = URLEncoder.encode(fileId, "UTF-8")
+                        val encodedPerm = URLEncoder.encode(permId, "UTF-8")
+                        val req = Request.Builder()
+                            .url("https://www.googleapis.com/drive/v3/files/$encodedFile/permissions/$encodedPerm")
+                            .delete()
+                            .addHeader("Authorization", "Bearer $token")
+                            .build()
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (resp.code == 401) {
+                                clearSessionToken()
+                                throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                            }
+                            if (!resp.isSuccessful && resp.code != 404) {
+                                throw IllegalStateException("Drive revoke permission failed (${resp.code})")
+                            }
                         }
                     }
                 }
@@ -225,17 +280,21 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
 
     override suspend fun deleteFile(fileId: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val token = getAccessTokenSilently()
-                ?: throw IllegalStateException("Drive authorization required to delete story file.")
-            val encodedFile = URLEncoder.encode(fileId, "UTF-8")
-            val req = Request.Builder()
-                .url("https://www.googleapis.com/drive/v3/files/$encodedFile")
-                .delete()
-                .addHeader("Authorization", "Bearer $token")
-                .build()
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 404) {
-                    throw IllegalStateException("Drive file delete failed (${resp.code})")
+            executeWithAuthRetry("Drive authorization required to delete story file.") { token ->
+                val encodedFile = URLEncoder.encode(fileId, "UTF-8")
+                val req = Request.Builder()
+                    .url("https://www.googleapis.com/drive/v3/files/$encodedFile")
+                    .delete()
+                    .addHeader("Authorization", "Bearer $token")
+                    .build()
+                httpClient.newCall(req).execute().use { resp ->
+                    if (resp.code == 401) {
+                        clearSessionToken()
+                        throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+                    }
+                    if (!resp.isSuccessful && resp.code != 404) {
+                        throw IllegalStateException("Drive file delete failed (${resp.code})")
+                    }
                 }
             }
         }
@@ -258,8 +317,11 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
 
         httpClient.newCall(searchReq).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) {
+                clearSessionToken()
+                throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+            }
             if (!resp.isSuccessful) {
-                if (resp.code == 401) clearSessionToken()
                 throw IllegalStateException("Drive folder lookup failed (${resp.code})")
             }
             val files = JSONObject(body).optJSONArray("files")
@@ -280,6 +342,10 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
 
         httpClient.newCall(createReq).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) {
+                clearSessionToken()
+                throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+            }
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Drive folder creation failed (${resp.code})")
             }
@@ -307,8 +373,11 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
             .build()
 
         httpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 401) {
+                clearSessionToken()
+                throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+            }
             if (!resp.isSuccessful) {
-                if (resp.code == 401) clearSessionToken()
                 throw IllegalStateException("Unable to start resumable Drive upload (${resp.code})")
             }
             return resp.header("Location")
@@ -384,6 +453,10 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
 
         httpClient.newCall(req).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
+            if (resp.code == 401) {
+                clearSessionToken()
+                throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+            }
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Failed to share Story media permission (${resp.code})")
             }
@@ -400,6 +473,10 @@ class StoriesDriveClient(private val context: Context) : StoriesDriveApi {
             .build()
 
         httpClient.newCall(req).execute().use { resp ->
+            if (resp.code == 401) {
+                clearSessionToken()
+                throw DriveAuthorizationRequiredException("Google Drive authorization expired (401).")
+            }
             if (resp.code == 404) return emptyList()
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Drive permission lookup failed (${resp.code})")

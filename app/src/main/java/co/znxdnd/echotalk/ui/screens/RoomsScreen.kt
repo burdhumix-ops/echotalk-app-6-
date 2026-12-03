@@ -9,11 +9,13 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -62,6 +64,7 @@ import co.znxdnd.echotalk.ui.components.SpeakerAvatarWaveHalo
 import co.znxdnd.echotalk.ui.components.PublicGroupChatTimelineView
 import co.znxdnd.echotalk.ui.components.rememberEchoConfirmationController
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.screens.vault.VaultReasonCodes
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
 import co.znxdnd.echotalk.ui.theme.ThemeManager
@@ -83,6 +86,7 @@ fun RoomsScreen(
     val view = androidx.compose.ui.platform.LocalView.current
     val rooms by repository.rooms.collectAsState()
     val currentUser by repository.currentUser.collectAsState()
+    val users by repository.users.collectAsState()
     val activeRoomId by repository.activeRoomId.collectAsState()
     val experienceCoordinator = remember(context) { ExperienceCoordinator.getInstance(context) }
     val personalizationManager = remember(context) { PersonalizationManager.getInstance(context) }
@@ -94,6 +98,7 @@ fun RoomsScreen(
     var showAdminPanel by remember { mutableStateOf(false) }
     var showMembersDrawer by remember { mutableStateOf(false) }
     var showRoomDoodleDialog by remember { mutableStateOf(false) }
+    var reportRoomMessageTarget by remember(activeRoomId) { mutableStateOf<ChatMessage?>(null) }
     var showRoomChessDialog by remember { mutableStateOf(false) }
     var isCreatingRoomChess by remember { mutableStateOf(false) }
     var roomChessError by remember { mutableStateOf<String?>(null) }
@@ -588,6 +593,7 @@ fun RoomsScreen(
                         messages = activeRoom.messages,
                         currentUserName = currentUser.name,
                         messageText = messageText,
+                        onReportMessage = { msg -> reportRoomMessageTarget = msg },
                         onMessageTextChange = { updated ->
                             messageText = updated
                             personalizationManager.saveRoomDraft(activeRoom.id, updated)
@@ -910,6 +916,7 @@ fun RoomsScreen(
                     messages = activeRoom.messages,
                     currentUserName = currentUser.name,
                     messageText = messageText,
+                    onReportMessage = { msg -> reportRoomMessageTarget = msg },
                     onMessageTextChange = { updated ->
                         messageText = updated
                         personalizationManager.saveRoomDraft(activeRoom.id, updated)
@@ -1438,20 +1445,164 @@ fun RoomsScreen(
                 }
             },
             onSendRenderedDoodle = { viewOnce, strokeCount, renderedPath ->
-                val ok = repository.sendRoomMessage(
-                    roomId = activeRoom.id,
-                    text = if (viewOnce) "View-Once Doodle ($strokeCount strokes)" else "Doodle Artwork ($strokeCount strokes)",
-                    isDoodle = true,
-                    mediaUrl = renderedPath,
-                    isViewOnce = viewOnce
-                )
-                showRoomDoodleDialog = false
-                if (ok) {
-                    EchoHapticManager.getInstance(context).performMessageSent(view)
-                    SoundEffectManager.getInstance(context).playSendMessage()
-                    confirmationController.show("Doodle shared in ${activeRoom.name}!")
+                if (!renderedPath.isNullOrBlank()) {
+                    roomScope.launch {
+                        val intake = repository.uploadChatImageWithSafetyIntake(
+                            context = context,
+                            localPathOrUri = renderedPath,
+                            sourceKind = "room",
+                            roomId = activeRoom.id
+                        )
+                        showRoomDoodleDialog = false
+                        intake.onSuccess { res ->
+                            if (res.blocked) {
+                                EchoHapticManager.getInstance(context).performAlertReceived(view)
+                                confirmationController.show(res.message ?: "Delivery blocked due to safety policy.")
+                            } else {
+                                val ok = repository.sendRoomMessage(
+                                    roomId = activeRoom.id,
+                                    text = if (viewOnce) "View-Once Doodle ($strokeCount strokes)" else "Doodle Artwork ($strokeCount strokes)",
+                                    isDoodle = true,
+                                    mediaUrl = res.mediaUrl ?: renderedPath,
+                                    isViewOnce = viewOnce,
+                                    safetyCaseId = res.caseId,
+                                    safetyBlurred = res.blurred
+                                )
+                                if (ok) {
+                                    EchoHapticManager.getInstance(context).performMessageSent(view)
+                                    SoundEffectManager.getInstance(context).playSendMessage()
+                                    confirmationController.show("Doodle shared in ${activeRoom.name}!")
+                                } else {
+                                    confirmationController.show("Could not send doodle right now.")
+                                }
+                            }
+                        }.onFailure { err ->
+                            confirmationController.show(err.message ?: "Could not upload doodle.")
+                        }
+                    }
                 } else {
-                    confirmationController.show("Could not send doodle right now.")
+                    val ok = repository.sendRoomMessage(
+                        roomId = activeRoom.id,
+                        text = if (viewOnce) "View-Once Doodle ($strokeCount strokes)" else "Doodle Artwork ($strokeCount strokes)",
+                        isDoodle = true,
+                        mediaUrl = renderedPath,
+                        isViewOnce = viewOnce
+                    )
+                    showRoomDoodleDialog = false
+                    if (ok) {
+                        EchoHapticManager.getInstance(context).performMessageSent(view)
+                        SoundEffectManager.getInstance(context).playSendMessage()
+                        confirmationController.show("Doodle shared in ${activeRoom.name}!")
+                    } else {
+                        confirmationController.show("Could not send doodle right now.")
+                    }
+                }
+            }
+        )
+    }
+
+    if (reportRoomMessageTarget != null && activeRoom != null) {
+        val target = reportRoomMessageTarget!!
+        var selectedReasonCode by remember(target.id) { mutableStateOf(VaultReasonCodes.REPORTABLE.first().code) }
+        var reportNote by remember(target.id) { mutableStateOf("") }
+        var isSubmittingReport by remember(target.id) { mutableStateOf(false) }
+        var reportError by remember(target.id) { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { if (!isSubmittingReport) reportRoomMessageTarget = null },
+            title = {
+                Text(
+                    text = "Report Room Message",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "This message and up to 5 surrounding messages before and after it will be reviewed by the Safety Team.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VaultReasonCodes.REPORTABLE.forEach { rc ->
+                            FilterChip(
+                                selected = selectedReasonCode == rc.code,
+                                onClick = { selectedReasonCode = rc.code },
+                                label = { Text(rc.label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = reportNote,
+                        onValueChange = { if (it.length <= 500) reportNote = it },
+                        label = { Text("Context note (optional)") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (!reportError.isNullOrBlank()) {
+                        Text(
+                            text = reportError!!,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        isSubmittingReport = true
+                        reportError = null
+                        roomScope.launch {
+                            val matchedUid = users.find {
+                                it.name.equals(target.sender, ignoreCase = true) ||
+                                    it.handle.removePrefix("@").equals(target.sender.removePrefix("@"), ignoreCase = true)
+                            }?.id
+                            val isImg = !target.mediaUrl.isNullOrBlank() &&
+                                (target.isDoodle || target.mediaUrl.startsWith("http") || target.mediaUrl.startsWith("/"))
+                            val result = repository.submitSafetyVaultReport(
+                                subjectUserId = matchedUid,
+                                subjectIdentifier = target.sender,
+                                reasonCode = selectedReasonCode,
+                                itemKind = if (isImg) "image" else "text",
+                                itemRef = target.mediaUrl?.takeIf { it.isNotBlank() } ?: target.id,
+                                itemText = target.text.ifBlank { reportNote.trim() },
+                                contextKind = "room",
+                                messageId = target.id,
+                                roomId = activeRoom.id
+                            )
+                            isSubmittingReport = false
+                            result.onSuccess {
+                                reportRoomMessageTarget = null
+                                confirmationController.show("Message reported for safety review.")
+                            }.onFailure { err ->
+                                reportError = err.message ?: "Could not submit report."
+                            }
+                        }
+                    },
+                    enabled = !isSubmittingReport,
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("room_report_submit_button")
+                ) {
+                    Text(if (isSubmittingReport) "Reporting..." else "Submit Report")
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { reportRoomMessageTarget = null },
+                    enabled = !isSubmittingReport,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text("Cancel")
                 }
             }
         )

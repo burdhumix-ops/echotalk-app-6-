@@ -22,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Undo
@@ -77,6 +78,7 @@ fun MessengerFloatingTray(
     onDelete: () -> Unit = {},
     onTranslate: () -> Unit,
     onSaveMoment: (() -> Unit)? = null,
+    onReport: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -378,6 +380,21 @@ fun MessengerFloatingTray(
                                 }
                             )
                         } else {
+                            if (onReport != null) {
+                                IosActionDivider(isAuroraPulse)
+                                IosActionRowItem(
+                                    actionId = "report",
+                                    label = "Report Message",
+                                    icon = Icons.Default.Flag,
+                                    defaultIconColor = if (isAuroraPulse) Color(0xFFD97706) else Color(0xFFFBBF24),
+                                    defaultContainerColor = Color(0x26F59E0B),
+                                    isActionPressed = activePressedActionId == "report",
+                                    isAuroraPulse = isAuroraPulse,
+                                    onClick = {
+                                        handleActionClick("report", onReport)
+                                    }
+                                )
+                            }
                             IosActionDivider(isAuroraPulse)
                             IosActionRowItem(
                                 actionId = "delete",
