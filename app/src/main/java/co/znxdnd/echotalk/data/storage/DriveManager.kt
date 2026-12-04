@@ -223,7 +223,7 @@ class DriveManager private constructor(private val context: Context) {
         mimeType: String = "application/json"
     ): DriveFileMetadata = withContext(Dispatchers.IO) {
         executeWithAuthRetry { token ->
-            val boundary = "==Boundary_${System.currentTimeMillis()}=="
+            val boundary = "Boundary_${System.currentTimeMillis()}"
 
             val metadataJson = JSONObject().apply {
                 put("name", name)
@@ -244,7 +244,7 @@ class DriveManager private constructor(private val context: Context) {
             val request = Request.Builder()
                 .url("$DRIVE_UPLOAD_ENDPOINT?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size")
                 .header("Authorization", "Bearer $token")
-                .post(multipartBody.toRequestBody("multipart/related; boundary=$boundary".toMediaType()))
+                .post(multipartBody.toRequestBody("multipart/related; boundary=\"$boundary\"".toMediaType()))
                 .build()
 
             client().newCall(request).execute().use { response ->

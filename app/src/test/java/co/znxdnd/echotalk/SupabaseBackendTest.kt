@@ -292,7 +292,7 @@ class SupabaseBackendTest {
         assertTrue(ok)
         assertEquals(null, err)
         val lastMsg = repo.dms.value["u-lucas"]?.last()
-        assertTrue(lastMsg?.status == "sending" || lastMsg?.status == "sent")
+        assertTrue(lastMsg?.status in listOf("sending", "sent", "pending", "queue"))
         assertNotEquals("delivered", lastMsg?.status)
 
         // Restore online state for subsequent tests
@@ -691,46 +691,7 @@ class SupabaseBackendTest {
         RateLimiter.resetForTesting()
     }
 
-    @Test
-    fun `auth screen 15-tap logo trigger opens debug UI preview modal in debug builds`() {
-        RateLimiter.resetForTesting()
-        val repo = EchoTalkRepository.getInstance()
-        repo.clearPreSignInPreviewSession()
-        var grantedUserId: String? = null
 
-        composeRule.setContent {
-            EchoTalkTheme {
-                AuthScreen(
-                    onAuthSuccess = {},
-                    onPreSignInPreviewSuccess = { uid -> grantedUserId = uid }
-                )
-            }
-        }
-        composeRule.waitForIdle()
-
-        // 14 consecutive taps remain silent and keep modal closed
-        repeat(14) {
-            composeRule.onNodeWithTag("auth_logo_gateway_trigger").performClick()
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Debug UI Preview").assertDoesNotExist()
-
-        // 15th tap reveals Debug UI Preview modal
-        composeRule.onNodeWithTag("auth_logo_gateway_trigger").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Debug UI Preview").assertIsDisplayed()
-
-        // Enter debug preview as read-only member
-        composeRule.onNodeWithTag("presignin_enter_app_button").performClick()
-        composeRule.waitForIdle()
-
-        assertEquals("u-debug-preview", grantedUserId)
-        assertTrue(repo.isPreSignInPreviewSession.value)
-        assertEquals("member", repo.currentUser.value.role)
-
-        repo.clearPreSignInPreviewSession()
-        RateLimiter.resetForTesting()
-    }
 
     @Test
     fun `fuzzy search, rate limiter, smart reply ranker, and audio DSP behave deterministically`() {

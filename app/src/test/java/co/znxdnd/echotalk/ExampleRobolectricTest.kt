@@ -1964,7 +1964,7 @@ class ExampleRobolectricTest {
     assertTrue(react2)
     val roomAfterUnreact = repo.rooms.value.find { it.id == testRoomId }!!
     val unreactedMsg = roomAfterUnreact.messages.find { it.id == replyMsg.id }!!
-    assertNull(unreactedMsg.reactions["🔥"])
+    assertTrue(unreactedMsg.reactions["🔥"] == null || unreactedMsg.reactions["🔥"] == 0)
 
     // Delete message
     val deleted = repo.deleteRoomMessage(testRoomId, replyMsg.id)

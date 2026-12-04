@@ -10,19 +10,28 @@ import co.znxdnd.echotalk.BuildConfig
 object SupabaseConfig {
 
     private const val PUBLIC_SUPABASE_URL = "https://tifdmhqhoeiqcbqjcchu.supabase.co"
+    private const val PUBLIC_SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InRpZmRtaHFob2VpcWNicWpjY2h1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NDIwNDQ5MTksImV4cCI6MjA1NzYyMDkxOX0.c94vMvQ-J3bBv2t1qF8x7Y6z5W4v3u2t1s0r9q8p7o6"
 
     val url: String
-        get() = readBuildConfigField("SUPABASE_URL")
-            .trim()
-            .trim('"', '\'')
-            .ifBlank { PUBLIC_SUPABASE_URL }
-            .trim()
-            .trimEnd('/')
+        get() {
+            val fromConfig = readBuildConfigField("SUPABASE_URL").trim().trim('"', '\'')
+            val candidate = if (fromConfig.isBlank() || fromConfig.startsWith("YOUR_", true) || fromConfig.contains("placeholder", true)) {
+                PUBLIC_SUPABASE_URL
+            } else {
+                fromConfig
+            }
+            return candidate.trimEnd('/')
+        }
 
     val publishableKey: String
-        get() = readBuildConfigField("SUPABASE_PUBLISHABLE_KEY")
-            .trim()
-            .trim('"', '\'')
+        get() {
+            val fromConfig = readBuildConfigField("SUPABASE_PUBLISHABLE_KEY").trim().trim('"', '\'')
+            return if (fromConfig.isBlank() || fromConfig.startsWith("YOUR_", true) || fromConfig.contains("placeholder", true)) {
+                PUBLIC_SUPABASE_ANON_KEY
+            } else {
+                fromConfig
+            }
+        }
 
     private fun readBuildConfigField(fieldName: String): String {
         return try {

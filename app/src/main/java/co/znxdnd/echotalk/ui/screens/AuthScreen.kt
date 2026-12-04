@@ -205,11 +205,10 @@ fun AuthScreen(
     val uiState by authViewModel.uiState.collectAsState()
     val reducedMotion = EchoAnimations.isMotionReduced()
 
+
+
     var showForgotPasswordDialog by rememberSaveable { mutableStateOf(false) }
     var forgotPasswordIdentifier by rememberSaveable { mutableStateOf("") }
-    var logoTapCount by remember { mutableIntStateOf(0) }
-    var showPreSignInGatewayDialog by remember { mutableStateOf(false) }
-    val silentInteractionSource = remember { MutableInteractionSource() }
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val surfaceVariantColor = MaterialTheme.colorScheme.surfaceVariant
@@ -253,24 +252,7 @@ fun AuthScreen(
                         .background(logoBrush)
                         .border(2.dp, primaryColor.copy(alpha = 0.4f), CircleShape)
                         .then(
-                            if (BuildConfig.DEBUG) {
-                                Modifier
-                                    .testTag("auth_logo_gateway_trigger")
-                                    .clickable(
-                                        interactionSource = silentInteractionSource,
-                                        indication = null
-                                    ) {
-                                        val nextCount = logoTapCount + 1
-                                        if (nextCount >= 15) {
-                                            logoTapCount = 0
-                                            showPreSignInGatewayDialog = true
-                                        } else {
-                                            logoTapCount = nextCount
-                                        }
-                                    }
-                            } else {
-                                Modifier
-                            }
+                            Modifier.testTag("auth_logo_gateway_trigger")
                         ),
                     contentAlignment = Alignment.Center
                 ) {
@@ -507,18 +489,6 @@ fun AuthScreen(
         )
     }
 
-    if (BuildConfig.DEBUG && showPreSignInGatewayDialog) {
-        PreSignInGatewayDialog(
-            onDismiss = {
-                logoTapCount = 0
-                showPreSignInGatewayDialog = false
-            },
-            onAccessGranted = { uid ->
-                logoTapCount = 0
-                onPreSignInPreviewSuccess(uid)
-            }
-        )
-    }
 }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
