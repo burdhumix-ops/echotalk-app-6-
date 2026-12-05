@@ -499,10 +499,12 @@ fun BottomNavBar(
                                 onTabBoundsChanged(tab, coords.boundsInRoot())
                             },
                             onClick = {
+                                EchoHapticManager.getInstance(context).performPixelClick(view)
+                                PoliteSoundSynthesizer.playPopSound()
                                 if (activeTab != tab) {
-                                    EchoHapticManager.getInstance(context).performPixelClick(view)
-                                    PoliteSoundSynthesizer.playPopSound()
                                     onTabSelected(tab)
+                                } else {
+                                    co.znxdnd.echotalk.data.repository.EchoTalkRepository.getInstance().triggerScrollToTop(tab.id)
                                 }
                             }
                         )

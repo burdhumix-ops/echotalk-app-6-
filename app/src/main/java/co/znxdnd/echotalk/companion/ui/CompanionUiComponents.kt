@@ -104,6 +104,9 @@ import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.companion.renderer.LivingCharacterCanvas
 import co.znxdnd.echotalk.companion.renderer.PhysicsDebugRenderer
 import co.znxdnd.echotalk.companion.rig.HandPoseType
+import co.znxdnd.echotalk.ui.layout.AdaptiveNavigationMode
+import co.znxdnd.echotalk.ui.layout.HingeOrientation
+import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
@@ -143,6 +146,7 @@ fun FloatingLivingCompanionOverlay(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
+    val adaptiveLayout = rememberAdaptiveLayoutState()
 
     var showQuickActions by remember { mutableStateOf(false) }
 
@@ -164,16 +168,56 @@ fun FloatingLivingCompanionOverlay(
         val companionPx = with(density) { companionDp.toPx() }
         controller.updateViewportMetrics(containerW, containerH, companionPx)
 
+        val railClearanceDp = if (!isImmersiveScreen && adaptiveLayout.navigationMode != AdaptiveNavigationMode.BOTTOM_BAR) {
+            adaptiveLayout.railWidth
+        } else {
+            0.dp
+        }
+        val bottomNavReserveDp = if (!isImmersiveScreen && adaptiveLayout.navigationMode == AdaptiveNavigationMode.BOTTOM_BAR) {
+            64.dp
+        } else {
+            18.dp
+        }
         val minTopPx = with(density) { (statusTop + if (isImmersiveScreen) 64.dp else 72.dp).toPx() }
-        val maxBottomPx = containerH - with(density) { (navBottom + if (isImmersiveScreen) 18.dp else 64.dp).toPx() } - companionPx * 0.87f
+        val maxBottomPx = containerH - with(density) { (navBottom + bottomNavReserveDp).toPx() } - companionPx * 0.87f
         val safeMaxBottomPx = maxBottomPx.coerceAtLeast(minTopPx + 1f)
-        val minLeftPx = with(density) { 8.dp.toPx() }
+        val minLeftPx = with(density) { (8.dp + railClearanceDp).toPx() }
         val maxRightPx = (containerW - companionPx - with(density) { 8.dp.toPx() }).coerceAtLeast(minLeftPx + 1f)
 
-        val currentX = (uiState.anchorNormalizedX * containerW - companionPx * 0.5f)
+        val rawX = (uiState.anchorNormalizedX * containerW - companionPx * 0.5f)
             .coerceIn(minLeftPx, maxRightPx)
-        val currentY = (uiState.anchorNormalizedY * containerH - companionPx * 0.5f)
+        val rawY = (uiState.anchorNormalizedY * containerH - companionPx * 0.5f)
             .coerceIn(minTopPx, safeMaxBottomPx)
+
+        val hingeGapPx = if (adaptiveLayout.hinge.hasHinge && adaptiveLayout.hinge.hingePositionDp > 0.dp) {
+            val hingeCenterPx = with(density) { adaptiveLayout.hinge.hingePositionDp.toPx() }
+            val halfZonePx = with(density) { (adaptiveLayout.hinge.hingeThicknessDp * 0.5f + 12.dp).toPx() }
+            hingeCenterPx to halfZonePx
+        } else null
+
+        val currentX = if (hingeGapPx != null && adaptiveLayout.hinge.orientation == HingeOrientation.VERTICAL) {
+            val (center, halfZone) = hingeGapPx
+            if (rawX + companionPx > center - halfZone && rawX < center + halfZone) {
+                val pushLeft = (center - halfZone - companionPx)
+                val pushRight = (center + halfZone)
+                val preferLeft = uiState.anchorNormalizedX < 0.5f
+                if (preferLeft && pushLeft >= minLeftPx) pushLeft.coerceIn(minLeftPx, maxRightPx)
+                else if (pushRight <= maxRightPx) pushRight.coerceIn(minLeftPx, maxRightPx)
+                else pushLeft.coerceIn(minLeftPx, maxRightPx)
+            } else rawX
+        } else rawX
+
+        val currentY = if (hingeGapPx != null && adaptiveLayout.hinge.orientation == HingeOrientation.HORIZONTAL) {
+            val (center, halfZone) = hingeGapPx
+            if (rawY + companionPx > center - halfZone && rawY < center + halfZone) {
+                val pushUp = (center - halfZone - companionPx)
+                val pushDown = (center + halfZone)
+                val preferUp = uiState.anchorNormalizedY < 0.5f
+                if (preferUp && pushUp >= minTopPx) pushUp.coerceIn(minTopPx, safeMaxBottomPx)
+                else if (pushDown <= safeMaxBottomPx) pushDown.coerceIn(minTopPx, safeMaxBottomPx)
+                else pushUp.coerceIn(minTopPx, safeMaxBottomPx)
+            } else rawY
+        } else rawY
 
         val objectRenderer = remember { CharacterRenderer() }
         Canvas(

@@ -16,6 +16,15 @@ import java.util.Locale
 import java.util.TimeZone
 
 @Serializable
+data class OwnerAuditLogEntry(
+    val id: String = "",
+    @SerialName("actor_id") val actorId: String = "",
+    val action: String = "",
+    @SerialName("target_user_id") val targetUserId: String? = null,
+    @SerialName("created_at") val createdAt: String = ""
+)
+
+@Serializable
 data class ProfileDto(
     val id: String,
     val username: String? = null,
@@ -35,6 +44,7 @@ data class ProfileDto(
     @SerialName("is_online") val isOnline: Boolean = false,
     @SerialName("last_seen_at") val lastSeenAt: String? = null,
     @SerialName("is_verified") val isVerified: Boolean = false,
+    @SerialName("is_official_owner") val isOfficialOwner: Boolean = false,
     @SerialName("verification_status") val verificationStatus: String = "none",
     val role: String = "member",
     @SerialName("audio_preview_title") val audioPreviewTitle: String = "Ambient Chillout (5s)",
@@ -494,6 +504,7 @@ object SupabaseMappers {
             audioPreviewTitle = audioPreviewTitle,
             ipVerified = true,
             isVerified = isVerified,
+            isOfficialOwner = isOfficialOwner,
             verificationStatus = verificationStatus,
             onboardingCompleted = onboardingCompleted,
             profileCompleted = profileCompleted,

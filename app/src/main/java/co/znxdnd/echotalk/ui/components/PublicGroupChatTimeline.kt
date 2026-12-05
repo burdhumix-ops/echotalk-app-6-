@@ -392,6 +392,7 @@ fun PublicGroupChatMessageItem(
                     border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)),
                     tonalElevation = 1.dp,
                     modifier = Modifier
+                        .widthIn(max = 560.dp)
                         .fillMaxWidth()
                         .registerPhysicsSurface(
                             surfaceId = "room_text_bubble_${message.id}",

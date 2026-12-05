@@ -27,9 +27,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -187,8 +189,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Hide bars when in 100% full-screen room or DM chat
-            val isImmersive = activeRoomId != null || activePartnerId != null
+            // Hide bars only for full-screen rooms or single-pane DM chats; keep rail & inbox visible in 2-pane DM split
+            val isImmersive = activeRoomId != null || (activePartnerId != null && !adaptiveLayout.isTwoPaneSplit)
 
             // DM Badge: count pending message requests
             val pendingCount = users.count { !it.isFriend }
@@ -351,7 +353,9 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(currentTab) {
-                personalizationManager.setLastSelectedTab(currentTab.id)
+                if (!repository.isOwnerPreviewActive()) {
+                    personalizationManager.setLastSelectedTab(currentTab.id)
+                }
                 if (onboardingState is co.znxdnd.echotalk.auth.OnboardingState.Completed) {
                     companionController.onAppEvent(CompanionAppEvent.ScreenChanged(currentTab.id))
                 }
@@ -374,8 +378,10 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(activePartnerId) {
-                activePartnerId?.let { partnerId ->
-                    personalizationManager.recordConversationOpened(partnerId)
+                if (!repository.isOwnerPreviewActive()) {
+                    activePartnerId?.let { partnerId ->
+                        personalizationManager.recordConversationOpened(partnerId)
+                    }
                 }
             }
 
@@ -807,7 +813,6 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
-                        }
 
                 // Global Modals
                 if (showPasscodeDialog) {
@@ -884,10 +889,79 @@ class MainActivity : ComponentActivity() {
                     )
                 }
 
-                if (showSafetyVaultScreen && !safetyReviewerRole.isNullOrBlank()) {
+                val canAccessSafetyVault = ownerPreviewSession == null &&
+                    (!safetyReviewerRole.isNullOrBlank() ||
+                        currentUser.isOfficialOwner ||
+                        (isRoleGatewayUnlocked && currentUser.role == "owner"))
+                if (showSafetyVaultScreen && canAccessSafetyVault) {
                     Surface(modifier = Modifier.fillMaxSize()) {
                         val openCaseId = activeSafetyCaseId
-                        if (openCaseId != null) {
+                        if (adaptiveLayout.isTwoPaneSplit) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.42f)
+                                        .fillMaxHeight()
+                                ) {
+                                    VaultQueueScreen(
+                                        onOpenCase = { caseId -> activeSafetyCaseId = caseId },
+                                        onClose = {
+                                            activeSafetyCaseId = null
+                                            showSafetyVaultScreen = false
+                                        },
+                                        vaultViewModel = safetyVaultViewModel
+                                    )
+                                }
+                                VerticalDivider(
+                                    modifier = Modifier.fillMaxHeight(),
+                                    thickness = 1.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .weight(0.58f)
+                                        .fillMaxHeight(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (openCaseId != null) {
+                                        VaultCaseScreen(
+                                            caseId = openCaseId,
+                                            currentUserId = currentUser.id,
+                                            onBack = { activeSafetyCaseId = null },
+                                            vaultViewModel = safetyVaultViewModel
+                                        )
+                                    } else {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier
+                                                .padding(24.dp)
+                                                .testTag("vault_split_empty_detail")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.WarningAmber,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                            Text(
+                                                text = "Select a flagged case to review",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Text(
+                                                text = "Audit trail logs every view and action.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (openCaseId != null) {
                             VaultCaseScreen(
                                 caseId = openCaseId,
                                 currentUserId = currentUser.id,
@@ -901,8 +975,6 @@ class MainActivity : ComponentActivity() {
                                 vaultViewModel = safetyVaultViewModel
                             )
                         }
-                    }
-                }
                     }
                 }
 
@@ -969,9 +1041,12 @@ class MainActivity : ComponentActivity() {
                         onFinishCelebration = { onboardingManager.skipOrDismissTour() }
                     )
                 }
+                        }
+                    }
                 }
             }
         }
+    }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -1045,6 +1120,7 @@ class MainActivity : ComponentActivity() {
         LivingCompanionController.getInstance(this).onAppBackgrounded()
         if (SupabaseConfig.isConfigured &&
             !repository.isPreSignInPreviewSession.value &&
+            !repository.isOwnerPreviewActive() &&
             repository.sessionMode.value == SessionMode.AUTHENTICATED
         ) {
             lifecycleScope.launch {
@@ -1073,6 +1149,7 @@ class MainActivity : ComponentActivity() {
         co.znxdnd.echotalk.utils.ResilienceGuardian.onAppForegrounded(this, repository, queueMgr)
         if (SupabaseConfig.isConfigured &&
             !repository.isPreSignInPreviewSession.value &&
+            !repository.isOwnerPreviewActive() &&
             repository.sessionMode.value == SessionMode.AUTHENTICATED
         ) {
             lifecycleScope.launch {

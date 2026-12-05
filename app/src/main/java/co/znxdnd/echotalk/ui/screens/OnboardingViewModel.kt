@@ -105,12 +105,13 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
 
     fun updateUsername(input: String) {
         val cleaned = UsernameValidator.normalize(input)
-        val validationError = if (cleaned.isEmpty()) null else UsernameValidator.validationErrorOrNull(cleaned)
-        val isValid = UsernameValidator.isValid(cleaned)
+        val allowReserved = repository.currentUser.value.isOfficialOwner || repository.currentUser.value.role == "owner"
+        val validationError = if (cleaned.isEmpty()) null else UsernameValidator.validationErrorOrNull(cleaned, allowReservedOwner = allowReserved)
+        val isValid = UsernameValidator.isAllowedForCurrentUser(cleaned, isCurrentOfficialOwner = allowReserved)
         _uiState.value = _uiState.value.copy(
             username = cleaned,
             isUsernameValid = isValid,
-            isUsernameAvailable = null,
+            isUsernameAvailable = if (!isValid && UsernameValidator.isReserved(cleaned)) false else null,
             usernameError = validationError
         )
 

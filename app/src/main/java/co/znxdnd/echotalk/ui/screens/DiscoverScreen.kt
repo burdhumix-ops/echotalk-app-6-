@@ -66,7 +66,9 @@ import co.znxdnd.echotalk.ui.components.BlueTickBadge
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.ui.components.EchoAnimations
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
+import co.znxdnd.echotalk.ui.components.NavTab
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 import co.znxdnd.echotalk.utils.ConversationSearchEngine
 import co.znxdnd.echotalk.utils.getCountryFlag
 import kotlinx.coroutines.delay
@@ -179,11 +181,19 @@ fun DiscoverScreen(
         rankedDiscovery.mapNotNull { cand -> cand.subtleHint?.let { cand.item.id to it } }.toMap()
     }
 
+    val adaptiveLayout = rememberAdaptiveLayoutState()
     val initialGridPos = remember { repository.getScrollPosition("tab:discover") }
     val gridState = rememberLazyGridState(
         initialFirstVisibleItemIndex = initialGridPos.first,
         initialFirstVisibleItemScrollOffset = initialGridPos.second
     )
+    LaunchedEffect(Unit) {
+        repository.scrollToTopEvents.collect { tabId ->
+            if (tabId == NavTab.DISCOVER.id) {
+                gridState.animateScrollToItem(0)
+            }
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             repository.saveScrollPosition(
@@ -438,16 +448,18 @@ fun DiscoverScreen(
                 .padding(bottom = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-                // Filter Row: Gender & Age Range Trigger
-                LazyRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                // Filter FlowRow: wraps cleanly across narrow/flip screens and large font scales (2.0x)
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // Gender Options: All, Male, Female, Non-Binary
                     val genderOptions = listOf("All", "Male", "Female", "Non-Binary")
-                    items(genderOptions) { gender ->
+                    genderOptions.forEach { gender ->
                         val isSelected = selectedGender == gender
                         Surface(
                             modifier = Modifier
@@ -483,28 +495,59 @@ fun DiscoverScreen(
                     }
 
                     // Age Range Picker Trigger Chip
-                    item {
+                    Surface(
+                        modifier = Modifier
+                            .heightIn(min = 36.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                InteractionPriorityManager.instance.notifyUserTouchedElement("discover_age_filter_chip")
+                                showAgeFilterMenu = !showAgeFilterMenu
+                            }
+                            .registerInteractiveElement(
+                                elementId = "discover_age_filter_chip",
+                                isInteractive = true,
+                                isSittable = false,
+                                anchors = listOf(InteractionAnchor("age_chip_peek", AnchorRole.PEEK_CORNER, 0.8f, 0f)),
+                                responseType = InteractiveResponseType.PEEK_EDGE,
+                                isSafeForAutonomousPlay = true
+                            ),
+                        shape = RoundedCornerShape(18.dp),
+                        color = if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = "Age Range", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Age: ${minAge.toInt()}–${maxAge.toInt()}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    // Topics / Interests Trigger Chip
+                    if (personalizationConfig.personalizationEnabled) {
+                        val selectedTopicCount = personalizationConfig.selectedInterests.size
                         Surface(
                             modifier = Modifier
                                 .heightIn(min = 36.dp)
                                 .clip(RoundedCornerShape(18.dp))
-                                .clickable {
-                                    InteractionPriorityManager.instance.notifyUserTouchedElement("discover_age_filter_chip")
-                                    showAgeFilterMenu = !showAgeFilterMenu
-                                }
-                                .registerInteractiveElement(
-                                    elementId = "discover_age_filter_chip",
-                                    isInteractive = true,
-                                    isSittable = false,
-                                    anchors = listOf(InteractionAnchor("age_chip_peek", AnchorRole.PEEK_CORNER, 0.8f, 0f)),
-                                    responseType = InteractiveResponseType.PEEK_EDGE,
-                                    isSafeForAutonomousPlay = true
-                                ),
+                                .clickable { showTopicsDrawer = !showTopicsDrawer },
                             shape = RoundedCornerShape(18.dp),
-                            color = if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            color = if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                             border = BorderStroke(
                                 1.dp,
-                                if (minAge > 18f || maxAge < 35f) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                                if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
                             )
                         ) {
                             Row(
@@ -512,49 +555,15 @@ fun DiscoverScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Default.Tune, contentDescription = "Age Range", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.AutoAwesome, contentDescription = "Topics", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(
-                                    text = "Age: ${minAge.toInt()}–${maxAge.toInt()}",
+                                    text = if (selectedTopicCount > 0) "Topics ($selectedTopicCount)" else "Topics",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     softWrap = false
                                 )
-                            }
-                        }
-                    }
-                    // Topics / Interests Trigger Chip
-                    if (personalizationConfig.personalizationEnabled) {
-                        item {
-                            val selectedTopicCount = personalizationConfig.selectedInterests.size
-                            Surface(
-                                modifier = Modifier
-                                    .heightIn(min = 36.dp)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .clickable { showTopicsDrawer = !showTopicsDrawer },
-                                shape = RoundedCornerShape(18.dp),
-                                color = if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selectedTopicCount > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = "Topics", modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
-                                    Text(
-                                        text = if (selectedTopicCount > 0) "Topics ($selectedTopicCount)" else "Topics",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
                             }
                         }
                     }
@@ -764,7 +773,7 @@ fun DiscoverScreen(
         } else {
             LazyVerticalGrid(
                 state = gridState,
-                columns = GridCells.Adaptive(minSize = 160.dp),
+                columns = GridCells.Fixed(adaptiveLayout.gridColumns),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp),

@@ -42,11 +42,13 @@ import co.znxdnd.echotalk.companion.physics.SurfaceMaterial
 import co.znxdnd.echotalk.companion.physics.SurfaceShape
 import co.znxdnd.echotalk.companion.physics.registerPhysicsSurface
 import co.znxdnd.echotalk.data.model.GeminiModel
+import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.components.JumpToLatestButton
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
 import co.znxdnd.echotalk.ui.components.MinimalAdaptiveChatPill
 import co.znxdnd.echotalk.ui.components.NavTab
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 import kotlinx.coroutines.launch
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseElectricBlue
@@ -90,6 +92,16 @@ fun IosChatScreen(
     var inputText by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val aiScope = rememberCoroutineScope()
+    val adaptiveLayout = rememberAdaptiveLayoutState()
+    val repository = remember { EchoTalkRepository.getInstance() }
+
+    LaunchedEffect(Unit) {
+        repository.scrollToTopEvents.collect { tabId ->
+            if (tabId == NavTab.AI.id && messages.isNotEmpty()) {
+                listState.animateScrollToItem(0)
+            }
+        }
+    }
 
     val isNearBottom by remember {
         derivedStateOf {
@@ -438,7 +450,7 @@ fun IosChatScreen(
                                 },
                                 border = if (!isUser && isAuroraPulse) auroraGlassBorder(0.85f, AuroraGlassTint.CYAN) else null,
                                 modifier = Modifier
-                                    .widthIn(max = 310.dp)
+                                    .widthIn(max = adaptiveLayout.maxBubbleWidth)
                                     .then(
                                         if (isUser && isAuroraPulse) {
                                             Modifier.background(
@@ -492,7 +504,7 @@ fun IosChatScreen(
                             if (!isUser && msg.actions.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(6.dp))
                                 Column(
-                                    modifier = Modifier.widthIn(max = 310.dp),
+                                    modifier = Modifier.widthIn(max = adaptiveLayout.maxBubbleWidth),
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     msg.actions.forEach { action ->
@@ -554,6 +566,10 @@ fun IosChatScreen(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        if (adaptiveLayout.isTabletop && adaptiveLayout.hinge.hasHinge) {
+            Spacer(modifier = Modifier.height(adaptiveLayout.hinge.hingeThicknessDp.coerceAtLeast(12.dp)))
         }
 
         // Minimal Adaptive Chat Pill Dock positioned cleanly above floating BottomNavBar

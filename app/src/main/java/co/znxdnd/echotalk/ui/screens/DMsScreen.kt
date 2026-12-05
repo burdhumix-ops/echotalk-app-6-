@@ -94,6 +94,7 @@ import co.znxdnd.echotalk.data.stickers.TelegramGifItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerItem
 import co.znxdnd.echotalk.data.stickers.TelegramStickerManager
 import co.znxdnd.echotalk.ui.components.*
+import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 import co.znxdnd.echotalk.ui.screens.vault.VaultReasonCodes
 import co.znxdnd.echotalk.utils.ConversationSearchEngine
 import co.znxdnd.echotalk.utils.EchoHapticManager
@@ -310,21 +311,57 @@ fun DMsScreen(
         }
     }
 
-    // -------------------------------------------------------------
-    // TELEGRAM 1-ON-1 PRIVATE CHAT (PM) SCREEN
-    // -------------------------------------------------------------
-    if (activePartner != null) {
-        if (showFirestoreChatScreen) {
-            ChatScreen(
-                repository = repository,
-                recipientId = activePartner.id,
-                recipientName = activePartner.name,
-                recipientAvatar = activePartner.avatarUrl,
-                onBack = { showFirestoreChatScreen = false },
-                onViewProfile = { onViewProfile(activePartner) }
-            )
-            return
+    val adaptiveLayout = rememberAdaptiveLayoutState()
+    val dmListSavedScroll = remember { repository.getScrollPosition("tab:dms") }
+    val dmListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = dmListSavedScroll.first,
+        initialFirstVisibleItemScrollOffset = dmListSavedScroll.second
+    )
+
+    LaunchedEffect(Unit) {
+        repository.scrollToTopEvents.collect { tabId ->
+            if (tabId == NavTab.DMS.id && activePartner == null) {
+                dmListState.animateScrollToItem(0)
+            } else if (tabId == NavTab.DMS.id && adaptiveLayout.isTwoPaneSplit) {
+                dmListState.animateScrollToItem(0)
+            }
         }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            repository.saveScrollPosition(
+                "tab:dms",
+                dmListState.firstVisibleItemIndex,
+                dmListState.firstVisibleItemScrollOffset
+            )
+        }
+    }
+
+    LaunchedEffect(dmListState.firstVisibleItemIndex, dmListState.firstVisibleItemScrollOffset) {
+        repository.saveScrollPosition(
+            "tab:dms",
+            dmListState.firstVisibleItemIndex,
+            dmListState.firstVisibleItemScrollOffset
+        )
+    }
+
+    // -------------------------------------------------------------
+    // TELEGRAM 1-ON-1 PRIVATE CHAT (PM) PANE
+    // -------------------------------------------------------------
+    val renderConversationPane: @Composable (User, Modifier) -> Unit = { activePartner, paneModifier ->
+        if (showFirestoreChatScreen) {
+            Box(modifier = paneModifier) {
+                ChatScreen(
+                    repository = repository,
+                    recipientId = activePartner.id,
+                    recipientName = activePartner.name,
+                    recipientAvatar = activePartner.avatarUrl,
+                    onBack = { showFirestoreChatScreen = false },
+                    onViewProfile = { onViewProfile(activePartner) }
+                )
+            }
+        } else {
 
         BackHandler(enabled = !showFirestoreChatScreen) {
             when {
@@ -438,8 +475,7 @@ fun DMsScreen(
         val isAuroraPulse = ThemeManager.colors.isAuroraPulse
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
+            modifier = paneModifier
                 .echoScreenBackground()
         ) {
             var showHeaderOverflowMenu by remember(activePartnerId) { mutableStateOf(false) }
@@ -470,7 +506,7 @@ fun DMsScreen(
                         if (isAuroraPulse) auroraGlassColor(AuroraGlassTint.CYAN)
                         else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                     )
-                    .statusBarsPadding()
+                    .then(if (!adaptiveLayout.isTwoPaneSplit) Modifier.statusBarsPadding() else Modifier)
             ) {
                 Row(
                     modifier = Modifier
@@ -1358,6 +1394,10 @@ fun DMsScreen(
                 }
             }
 
+            if (adaptiveLayout.isTabletop && adaptiveLayout.hinge.hasHinge) {
+                Spacer(modifier = Modifier.height(adaptiveLayout.hinge.hingeThicknessDp.coerceAtLeast(16.dp)))
+            }
+
             // Contextual Smart Reply Chips
             val smartReplyChips = remember(partnerThread, currentUser.name, activePartner.id, activePartner.online) {
                 SmartReplyRanker.suggestReplies(partnerThread, currentUser.name, activePartner)
@@ -2004,18 +2044,6 @@ fun DMsScreen(
                 }
             }
 
-            // BACKGROUND SELECTOR DIALOG
-            if (showBackgroundDialog) {
-                ChatBackgroundDialog(
-                    current = chatBackground,
-                    onSelect = {
-                        repository.setChatBackground(it)
-                        showBackgroundDialog = false
-                    },
-                    onDismiss = { showBackgroundDialog = false }
-                )
-            }
-
             if (reportMessageTarget != null) {
                 val target = reportMessageTarget!!
                 var selectedReasonCode by remember(target.id) { mutableStateOf(VaultReasonCodes.REPORTABLE.first().code) }
@@ -2118,14 +2146,17 @@ fun DMsScreen(
                 )
             }
         }
-    } else {
-        // -------------------------------------------------------------
-        // TELEGRAM DMS LIST SCREEN (CHATS, FOLDERS, STORIES, COMPACT ROWS)
-        // -------------------------------------------------------------
+        }
+    }
+
+    // -------------------------------------------------------------
+    // TELEGRAM DMS LIST PANE (CHATS, FOLDERS, STORIES, COMPACT ROWS)
+    // -------------------------------------------------------------
+    val renderInboxPane: @Composable (Modifier) -> Unit = { paneModifier ->
         val floatingBottomClearance = LocalFloatingBottomBarClearance.current
         val isAuroraPulseList = ThemeManager.colors.isAuroraPulse
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = paneModifier) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -2412,30 +2443,6 @@ fun DMsScreen(
                     modifier = Modifier.padding(top = 4.dp)
                 )
 
-                val dmListSavedScroll = remember { repository.getScrollPosition("tab:dms") }
-                val dmListState = rememberLazyListState(
-                    initialFirstVisibleItemIndex = dmListSavedScroll.first,
-                    initialFirstVisibleItemScrollOffset = dmListSavedScroll.second
-                )
-
-                DisposableEffect(Unit) {
-                    onDispose {
-                        repository.saveScrollPosition(
-                            "tab:dms",
-                            dmListState.firstVisibleItemIndex,
-                            dmListState.firstVisibleItemScrollOffset
-                        )
-                    }
-                }
-
-                LaunchedEffect(dmListState.firstVisibleItemIndex, dmListState.firstVisibleItemScrollOffset) {
-                    repository.saveScrollPosition(
-                        "tab:dms",
-                        dmListState.firstVisibleItemIndex,
-                        dmListState.firstVisibleItemScrollOffset
-                    )
-                }
-
                 // Telegram Conversation Rows List (scrolls smoothly under floating BottomNavBar)
                 LazyColumn(
                     state = dmListState,
@@ -2605,10 +2612,18 @@ fun DMsScreen(
                                     }
                                 }
                             ) {
+                                val isSelectedInSplit = adaptiveLayout.isTwoPaneSplit && partner.id == activePartnerId
                                 Surface(
                                     color = if (isAuroraPulseList) {
-                                        auroraGlassColor(if (isPinned) AuroraGlassTint.VIOLET else AuroraGlassTint.CYAN)
-                                            .copy(alpha = if (isPinned) 0.78f else 0.42f)
+                                        auroraGlassColor(
+                                            when {
+                                                isSelectedInSplit -> AuroraGlassTint.VIOLET
+                                                isPinned -> AuroraGlassTint.VIOLET
+                                                else -> AuroraGlassTint.CYAN
+                                            }
+                                        ).copy(alpha = if (isSelectedInSplit) 0.88f else if (isPinned) 0.78f else 0.42f)
+                                    } else if (isSelectedInSplit) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
                                     } else if (isPinned) {
                                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
                                     } else {
@@ -2902,6 +2917,69 @@ fun DMsScreen(
                 )
             }
         }
+    }
+
+    if (adaptiveLayout.isTwoPaneSplit) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            renderInboxPane(
+                Modifier
+                    .weight(0.38f)
+                    .fillMaxHeight()
+            )
+            VerticalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+            )
+            Box(
+                modifier = Modifier
+                    .weight(0.62f)
+                    .fillMaxHeight()
+            ) {
+                if (activePartner != null) {
+                    renderConversationPane(activePartner, Modifier.fillMaxSize())
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .echoScreenBackground()
+                            .padding(32.dp)
+                            .testTag("dm_two_pane_empty_state"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forum,
+                                contentDescription = "Select a conversation",
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.72f),
+                                modifier = Modifier.size(44.dp)
+                            )
+                            Text(
+                                text = "Select a conversation",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Pick any chat on the left to read messages or send a reply without leaving your inbox.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        if (activePartner != null) {
+            renderConversationPane(activePartner, Modifier.fillMaxSize())
+        } else {
+            renderInboxPane(Modifier.fillMaxSize())
+        }
+    }
 
         // BACKGROUND SELECTOR DIALOG
         if (showBackgroundDialog) {
@@ -3304,7 +3382,6 @@ fun DMsScreen(
                 }
             }
         }
-    }
 
     // Confirmation Dialog before deleting PM (No = Green visual, Yes = Red visual)
     if (partnerPendingDeletion != null) {

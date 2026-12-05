@@ -59,7 +59,7 @@ object UsernameValidator {
     private val USERNAME_REGEX = Regex("^[a-z0-9._]{3,20}$")
 
     fun normalize(input: String): String {
-        return input.removePrefix("@").trim().lowercase()
+        return input.trim().removePrefix("@").trim().lowercase()
     }
 
     fun isValid(username: String): Boolean {

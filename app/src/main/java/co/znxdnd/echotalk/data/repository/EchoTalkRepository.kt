@@ -347,7 +347,8 @@ class EchoTalkRepository private constructor() {
     private fun isCloudSyncActive(): Boolean =
         _sessionMode.value == SessionMode.AUTHENTICATED &&
             SupabaseConfig.isConfigured &&
-            !_isPreSignInPreviewSession.value
+            !_isPreSignInPreviewSession.value &&
+            !isOwnerPreviewActive()
 
     private fun filterActiveUnexpiredMessages(
         messages: List<ChatMessage>,
@@ -900,6 +901,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateTheme(theme: AppTheme) {
+        if (!guardWritable("Changing theme")) return
         _theme.value = theme
         _settings.value = _settings.value.copy(theme = theme)
         _preferencesLastUpdatedIso = UserPreferencesBackup.getCurrentIsoTimestamp()
@@ -914,6 +916,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateGhostMode(enabled: Boolean) {
+        if (!guardWritable("Updating ghost mode")) return
         _settings.value = _settings.value.copy(ghostMode = enabled)
         val effectiveOnline = !enabled && _settings.value.onlineStatus
         _currentUser.value = _currentUser.value.copy(online = effectiveOnline)
@@ -939,6 +942,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateProfileVisibility(visible: Boolean) {
+        if (!guardWritable("Updating profile visibility")) return
         _settings.value = _settings.value.copy(profileVisibility = visible)
         repositoryScope.launch {
             settingsDataStore?.updateProfileVisibility(visible)
@@ -947,6 +951,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateOnlineStatus(online: Boolean) {
+        if (!guardWritable("Updating online status")) return
         _settings.value = _settings.value.copy(onlineStatus = online)
         val effectiveOnline = online && !_settings.value.ghostMode
         _currentUser.value = _currentUser.value.copy(online = effectiveOnline)
@@ -968,6 +973,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateReadReceipts(enabled: Boolean) {
+        if (!guardWritable("Updating read receipts")) return
         _settings.value = _settings.value.copy(readReceipts = enabled)
         repositoryScope.launch {
             settingsDataStore?.updateReadReceipts(enabled)
@@ -976,6 +982,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateTypingIndicators(enabled: Boolean) {
+        if (!guardWritable("Updating typing indicators")) return
         _settings.value = _settings.value.copy(typingIndicators = enabled)
         repositoryScope.launch {
             settingsDataStore?.updateTypingIndicators(enabled)
@@ -984,6 +991,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateDmPermissions(perm: String) {
+        if (!guardWritable("Updating message privacy")) return
         _settings.value = _settings.value.copy(dmPermissions = perm)
         repositoryScope.launch {
             settingsDataStore?.updateDmPermissions(perm)
@@ -992,6 +1000,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun blockUser(userId: String) {
+        if (!guardWritable("Blocking users")) return
         val currentBlocked = _settings.value.blockedUsers + userId
         _settings.value = _settings.value.copy(blockedUsers = currentBlocked)
         repositoryScope.launch {
@@ -1003,6 +1012,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun unblockUser(userId: String) {
+        if (!guardWritable("Unblocking users")) return
         val currentBlocked = _settings.value.blockedUsers - userId
         _settings.value = _settings.value.copy(blockedUsers = currentBlocked)
         repositoryScope.launch {
@@ -1267,7 +1277,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun setCurrentUser(user: User) {
-        val sanitized = user.copy(role = "member")
+        val sanitized = user.copy(role = "member", isOfficialOwner = false)
         if (sanitized.id.isNotBlank() &&
             (_sessionMode.value != SessionMode.AUTHENTICATED || _canonicalAccountId.value != sanitized.id)
         ) {
@@ -2324,6 +2334,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun archiveConversation(partnerId: String) {
+        if (!guardWritable("Archiving conversations")) return
         _archivedPartnerIds.value = _archivedPartnerIds.value + partnerId
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, archived = true) }
@@ -2331,6 +2342,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun unarchiveConversation(partnerId: String) {
+        if (!guardWritable("Unarchiving conversations")) return
         _archivedPartnerIds.value = _archivedPartnerIds.value - partnerId
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, archived = false) }
@@ -2342,6 +2354,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun deleteConversation(partnerId: String): List<ChatMessage> {
+        if (!guardWritable("Deleting conversations")) return emptyList()
         val deleted = _dms.value[partnerId] ?: emptyList()
         clearDMs(partnerId)
         _archivedPartnerIds.value = _archivedPartnerIds.value - partnerId
@@ -2356,6 +2369,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun togglePinConversation(partnerId: String): Boolean {
+        if (!guardWritable("Pinning conversations")) return _pinnedPartnerIds.value.contains(partnerId)
         val currentlyPinned = _pinnedPartnerIds.value.contains(partnerId)
         val nextPinned = !currentlyPinned
         _pinnedPartnerIds.value = if (currentlyPinned) {
@@ -2370,6 +2384,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun pinConversation(partnerId: String) {
+        if (!guardWritable("Pinning conversations")) return
         _pinnedPartnerIds.value = _pinnedPartnerIds.value + partnerId
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, pinned = true) }
@@ -2377,6 +2392,7 @@ class EchoTalkRepository private constructor() {
     }
 
     fun unpinConversation(partnerId: String) {
+        if (!guardWritable("Unpinning conversations")) return
         _pinnedPartnerIds.value = _pinnedPartnerIds.value - partnerId
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateConversationFlags(partnerId, pinned = false) }
@@ -2627,9 +2643,14 @@ class EchoTalkRepository private constructor() {
      * Admin manual verification: Only owner or admin can manually verify, approve, or reject.
      */
     fun adminSetVerification(adminUserId: String, targetUserId: String, approve: Boolean): Boolean {
+        if (!guardWritable("Verification updates")) return false
         val admin = _users.value.find { it.id == adminUserId } ?: _currentUser.value
         if (!isAdminOrOwnerUnlocked() || (admin.role != "owner" && admin.role != "admin")) {
-            return false // Unauthorized: requires both PIN unlock and server-verified admin/owner role
+            return false // Unauthorized: requires both gateway unlock and server-verified admin/owner role
+        }
+        val target = _users.value.find { it.id == targetUserId }
+        if (target != null && (target.isOfficialOwner || target.role == "owner") && !admin.isOfficialOwner && admin.role != "owner") {
+            return false // Ordinary admins cannot modify or unverify the official owner account
         }
 
         val status = if (approve) "approved" else "rejected"

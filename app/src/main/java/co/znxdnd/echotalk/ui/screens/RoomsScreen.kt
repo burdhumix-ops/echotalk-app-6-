@@ -57,6 +57,7 @@ import co.znxdnd.echotalk.ui.components.EchoConfirmationSnackbarHost
 import co.znxdnd.echotalk.ui.components.InteractiveFilterPill
 import co.znxdnd.echotalk.ui.components.InteractiveSemanticButton
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
+import co.znxdnd.echotalk.ui.components.NavTab
 import co.znxdnd.echotalk.ui.components.SemanticActionRole
 import co.znxdnd.echotalk.ui.components.RoomAudioWaveVisualizer
 import co.znxdnd.echotalk.ui.components.SpeakerActivityState
@@ -64,6 +65,7 @@ import co.znxdnd.echotalk.ui.components.SpeakerAvatarWaveHalo
 import co.znxdnd.echotalk.ui.components.PublicGroupChatTimelineView
 import co.znxdnd.echotalk.ui.components.rememberEchoConfirmationController
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 import co.znxdnd.echotalk.ui.screens.vault.VaultReasonCodes
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkSecondary
@@ -162,11 +164,19 @@ fun RoomsScreen(
         }
     }
 
+    val adaptiveLayout = rememberAdaptiveLayoutState()
     val savedRoomsScroll = remember { repository.getScrollPosition("tab:rooms") }
     val roomsListState = rememberLazyListState(
         initialFirstVisibleItemIndex = savedRoomsScroll.first,
         initialFirstVisibleItemScrollOffset = savedRoomsScroll.second
     )
+    LaunchedEffect(Unit) {
+        repository.scrollToTopEvents.collect { tabId ->
+            if (tabId == NavTab.ROOMS.id) {
+                roomsListState.animateScrollToItem(0)
+            }
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1093,11 +1103,16 @@ fun RoomsScreen(
 
         val floatingBottomClearance = LocalFloatingBottomBarClearance.current
 
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
         LazyColumn(
             state = roomsListState,
             modifier = Modifier
+                .widthIn(max = 840.dp)
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = adaptiveLayout.contentPadding),
             contentPadding = PaddingValues(top = 6.dp, bottom = floatingBottomClearance + 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -1348,6 +1363,7 @@ fun RoomsScreen(
                     }
                 }
             }
+        }
         }
     }
 

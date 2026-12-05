@@ -208,7 +208,7 @@ fun TelegramChatBubble(
             },
         contentAlignment = if (isMe) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        val maxBubbleWidth = (maxWidth * 0.78f).coerceAtMost(360.dp)
+        val maxBubbleWidth = co.znxdnd.echotalk.ui.layout.maxBubbleWidthForPane(maxWidth)
         Column(
             horizontalAlignment = if (isMe) Alignment.End else Alignment.Start,
             modifier = Modifier.widthIn(max = maxBubbleWidth)

@@ -1947,6 +1947,68 @@ class SupabaseSocialRepository private constructor() {
         }
     }
 
+    suspend fun ownerListPreviewUsers(): Result<List<User>> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("ownerListPreviewUsers", maxTransientRetries = 1) {
+            val rows = client.postgrest.rpc(function = "owner_list_preview_users")
+                .decodeList<ProfileDto>()
+            rows.map { with(SupabaseMappers) { it.toDomain() } }
+        }
+    }
+
+    suspend fun ownerLogPreviewAction(
+        targetUserId: String?,
+        action: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("ownerLogPreviewAction", maxTransientRetries = 0) {
+            client.postgrest.rpc(
+                function = "owner_log_preview_action",
+                parameters = buildJsonObject {
+                    if (isUuid(targetUserId)) put("p_target_user_id", targetUserId) else put("p_target_user_id", JsonNull)
+                    put("p_action", action)
+                }
+            )
+            Unit
+        }
+    }
+
+    suspend fun ownerFetchAuditLog(limit: Int = 50): Result<List<OwnerAuditLogEntry>> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        ResilienceGuardian.executeSupabaseCall("ownerFetchAuditLog", maxTransientRetries = 1) {
+            client.postgrest.rpc(
+                function = "owner_fetch_audit_log",
+                parameters = buildJsonObject {
+                    put("p_limit", limit.coerceIn(1, 200))
+                }
+            ).decodeList<OwnerAuditLogEntry>()
+        }
+    }
+
+    suspend fun ownerTransferOwnership(targetUserId: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
+        currentUid() ?: return@withContext Result.failure(IllegalStateException("Authentication required."))
+        if (!isUuid(targetUserId)) {
+            return@withContext Result.failure(IllegalArgumentException("Valid target user ID required."))
+        }
+        ResilienceGuardian.executeSupabaseCall("ownerTransferOwnership", maxTransientRetries = 0) {
+            client.postgrest.rpc(
+                function = "owner_transfer_ownership",
+                parameters = buildJsonObject {
+                    put("p_target_user_id", targetUserId)
+                }
+            )
+            Unit
+        }
+    }
+
     private fun isUuid(value: String?): Boolean {
         if (value.isNullOrBlank()) return false
         return runCatching { UUID.fromString(value) }.isSuccess

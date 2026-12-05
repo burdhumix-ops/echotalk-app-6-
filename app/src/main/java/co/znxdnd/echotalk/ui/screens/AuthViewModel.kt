@@ -485,6 +485,17 @@ class AuthViewModel(
         val normalized = value.removePrefix("@").lowercase()
         savedStateHandle[KEY_SIGNUP_USERNAME] = normalized
         usernameCheckJob?.cancel()
+        if (UsernameValidator.isReserved(normalized)) {
+            _uiState.value = _uiState.value.copy(
+                signUpUsername = normalized,
+                signUpUsernameError = UsernameValidator.RESERVED_OWNER_ERROR,
+                isUsernameAvailable = false,
+                isCheckingUsername = false,
+                usernameSuggestions = UsernameValidator.suggestAlternatives(normalized),
+                bannerError = null
+            )
+            return
+        }
         _uiState.value = _uiState.value.copy(
             signUpUsername = normalized,
             signUpUsernameError = null,
