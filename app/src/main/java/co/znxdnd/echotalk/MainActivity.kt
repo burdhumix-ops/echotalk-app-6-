@@ -66,6 +66,8 @@ import co.znxdnd.echotalk.ui.theme.EchoTalkTheme
 import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.ui.theme.echoScaffoldContainerColor
 import co.znxdnd.echotalk.ui.theme.echoScreenBackground
+import co.znxdnd.echotalk.ui.layout.AdaptiveNavigationMode
+import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 
 class MainActivity : ComponentActivity() {
 
@@ -150,6 +152,16 @@ class MainActivity : ComponentActivity() {
             val activePartnerId by repository.activePartnerId.collectAsState()
             val users by repository.users.collectAsState()
             val vaultEntries by repository.adminVault.collectAsState()
+            val ownerPreviewSession by repository.ownerPreviewSession.collectAsState()
+            val previewReadOnlyNotice by repository.previewReadOnlyNotice.collectAsState()
+            val adaptiveLayout = rememberAdaptiveLayoutState()
+
+            LaunchedEffect(previewReadOnlyNotice) {
+                previewReadOnlyNotice?.let { notice ->
+                    android.widget.Toast.makeText(this@MainActivity, notice, android.widget.Toast.LENGTH_SHORT).show()
+                    repository.clearPreviewReadOnlyNotice()
+                }
+            }
 
             val personalizationConfig by personalizationManager.config.collectAsState()
             var currentTab by remember {
@@ -648,15 +660,27 @@ class MainActivity : ComponentActivity() {
                                     containerColor = echoScaffoldContainerColor(),
                                     contentWindowInsets = WindowInsets(0, 0, 0, 0),
                                     topBar = {
-                                        if (!isImmersive) {
-                                            TopBar(
-                                                currentUser = currentUser,
-                                                onOpenSettings = { showSettingsDialog = true },
-                                                onOpenSoundscapes = { showSoundscapeDialog = true },
-                                                onOpenVault = { showVaultDialog = true },
-                                                onTriggerBackdoor = { showPasscodeDialog = true },
-                                                modifier = Modifier.statusBarsPadding()
-                                            )
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .statusBarsPadding()
+                                        ) {
+                                            if (ownerPreviewSession != null) {
+                                                OwnerPreviewBanner(
+                                                    targetUser = currentUser,
+                                                    onExit = { repository.exitOwnerPreview() }
+                                                )
+                                            }
+                                            if (!isImmersive) {
+                                                TopBar(
+                                                    currentUser = currentUser,
+                                                    onOpenSettings = { showSettingsDialog = true },
+                                                    onOpenSoundscapes = { showSoundscapeDialog = true },
+                                                    onOpenVault = { showVaultDialog = true },
+                                                    onTriggerBackdoor = { showPasscodeDialog = true },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
                                         }
                                     }
                                 ) { innerPadding ->
@@ -666,21 +690,35 @@ class MainActivity : ComponentActivity() {
                                         innerPadding.calculateTopPadding()
                                     }
                                     val immersiveBottomPad = if (isImmersive) navBarBottomInset else 0.dp
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .padding(
-                                                top = immersiveTopPad,
-                                                bottom = immersiveBottomPad
+                                    Row(modifier = Modifier.fillMaxSize()) {
+                                        if (!isImmersive && adaptiveLayout.navigationMode != AdaptiveNavigationMode.BOTTOM_BAR) {
+                                            AdaptiveNavigationRail(
+                                                activeTab = currentTab,
+                                                onTabSelected = { tab ->
+                                                    currentTab = tab
+                                                    challengeGameId = null
+                                                },
+                                                mode = adaptiveLayout.navigationMode,
+                                                dmBadgeCount = pendingCount,
+                                                currentUser = currentUser
                                             )
-                                            .then(
-                                                if (isImmersive) {
-                                                    Modifier.consumeWindowInsets(
-                                                        WindowInsets.statusBars.union(WindowInsets(bottom = immersiveBottomPad))
-                                                    )
-                                                } else Modifier
-                                            )
-                                    ) {
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .padding(
+                                                    top = immersiveTopPad,
+                                                    bottom = immersiveBottomPad
+                                                )
+                                                .then(
+                                                    if (isImmersive) {
+                                                        Modifier.consumeWindowInsets(
+                                                            WindowInsets.statusBars.union(WindowInsets(bottom = immersiveBottomPad))
+                                                        )
+                                                    } else Modifier
+                                                )
+                                        ) {
                                         AnimatedContent(
                                             targetState = currentTab,
                                             transitionSpec = {
@@ -766,11 +804,12 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             }
                                         }
+                                        }
                                     }
                                 }
 
-                                // Overlapping frosted glass floating BottomNavBar (hidden cleanly when keyboard is open)
-                                if (!isImmersive && !isKeyboardOpen) {
+                                // Overlapping frosted glass floating BottomNavBar (hidden cleanly when keyboard is open or side rail is used)
+                                if (!isImmersive && !isKeyboardOpen && adaptiveLayout.navigationMode == AdaptiveNavigationMode.BOTTOM_BAR) {
                                     val activeTourTargetTab = if (tourState.isVisible && !tourState.showCelebration) {
                                         tourFocusTabForStep(tourState.stepIndex)
                                     } else {
@@ -1175,5 +1214,63 @@ class MainActivity : ComponentActivity() {
         soundscapePlayer.stop()
         co.znxdnd.echotalk.audio.SoundEffectManager.getInstance(this).release()
         co.znxdnd.echotalk.audio.UiSoundManager.getInstance(this).release()
+    }
+}
+
+@Composable
+fun OwnerPreviewBanner(
+    targetUser: User,
+    onExit: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("owner_preview_banner"),
+        color = Color(0xFFF59E0B),
+        contentColor = Color.Black
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.WarningAmber,
+                    contentDescription = "Preview Warning",
+                    modifier = Modifier.size(20.dp),
+                    tint = Color.Black
+                )
+                Text(
+                    text = "PREVIEW MODE (Read-Only) • ${targetUser.name}",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = Color.Black
+                    ),
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                )
+            }
+            TextButton(
+                onClick = onExit,
+                modifier = Modifier.testTag("exit_owner_preview_button"),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = Color.Black
+                )
+            ) {
+                Text(
+                    text = "Exit Preview",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp
+                )
+            }
+        }
     }
 }

@@ -14,6 +14,7 @@ import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.data.storage.LocalDataSnapshot
 import co.znxdnd.echotalk.data.storage.MergeResult
 import co.znxdnd.echotalk.data.storage.UserPreferencesBackup
+import co.znxdnd.echotalk.data.remote.OwnerAuditLogEntry
 import co.znxdnd.echotalk.data.remote.ProfilePresenceSnapshot
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseMappers
@@ -26,8 +27,11 @@ import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.combine
@@ -74,6 +78,14 @@ enum class ChatBackgroundPreset(
     BLURRED_STUDIO("blurred_studio", "Acoustic Studio", "🎙️", null, "https://images.unsplash.com/photo-1598488035139-bdbb2231ce04?w=1000&auto=format&fit=crop&q=80", 0.55f),
     BLURRED_NEON("blurred_neon", "Neon Loft", "🌃", null, "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?w=1000&auto=format&fit=crop&q=80", 0.55f)
 }
+
+data class OwnerPreviewSession(
+    val realOwner: User,
+    val previewedUser: User,
+    val snapshotTheme: AppTheme,
+    val snapshotBackground: ChatBackgroundPreset,
+    val startedAtMillis: Long = System.currentTimeMillis()
+)
 
 data class PendingSyncItem(
     val id: String = "sync-${System.currentTimeMillis()}",
@@ -173,6 +185,33 @@ class EchoTalkRepository private constructor() {
 
     private val _lastDriveBackupStatus = MutableStateFlow("Not backed up to Google Drive yet")
     val lastDriveBackupStatus: StateFlow<String> = _lastDriveBackupStatus.asStateFlow()
+
+    private val _ownerPreviewSession = MutableStateFlow<OwnerPreviewSession?>(null)
+    val ownerPreviewSession: StateFlow<OwnerPreviewSession?> = _ownerPreviewSession.asStateFlow()
+
+    private val _previewReadOnlyNotice = MutableStateFlow<String?>(null)
+    val previewReadOnlyNotice: StateFlow<String?> = _previewReadOnlyNotice.asStateFlow()
+
+    private val _scrollToTopEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val scrollToTopEvents: SharedFlow<String> = _scrollToTopEvents.asSharedFlow()
+
+    fun triggerScrollToTop(tabId: String) {
+        _scrollToTopEvents.tryEmit(tabId)
+    }
+
+    fun isOwnerPreviewActive(): Boolean = _ownerPreviewSession.value != null
+
+    fun clearPreviewReadOnlyNotice() {
+        _previewReadOnlyNotice.value = null
+    }
+
+    fun guardWritable(actionLabel: String = "Action"): Boolean {
+        if (isOwnerPreviewActive()) {
+            _previewReadOnlyNotice.value = "$actionLabel is disabled in preview mode"
+            return false
+        }
+        return true
+    }
 
     private var _preferencesLastUpdatedIso: String = "2026-01-01T00:00:00.000Z"
 
@@ -1421,8 +1460,113 @@ class EchoTalkRepository private constructor() {
         _isPreSignInPreviewSession.value = false
         _canonicalAccountId.value = null
         _firebaseAccountUid.value = null
+        _ownerPreviewSession.value = null
+        _previewReadOnlyNotice.value = null
         _sessionMode.value = SessionMode.SIGNED_OUT
         _currentUser.value = User(id = "", name = "EchoTalker", role = "member")
+    }
+
+    suspend fun loadOwnerPreviewUsers(): Result<List<User>> {
+        val current = _currentUser.value
+        if (!current.isOfficialOwner && current.role != "owner") {
+            return Result.failure(SecurityException("Only the official owner can list preview users."))
+        }
+        if (SupabaseConfig.isConfigured && isCloudSyncActive()) {
+            val result = supabaseRepo.ownerListPreviewUsers()
+            result.onSuccess { fetched ->
+                if (fetched.isNotEmpty()) {
+                    val existingById = _users.value.associateBy { it.id }.toMutableMap()
+                    fetched.forEach { u ->
+                        val prev = existingById[u.id]
+                        existingById[u.id] = if (prev != null) {
+                            u.copy(isFriend = prev.isFriend, friendStatus = prev.friendStatus, isLiked = prev.isLiked)
+                        } else u
+                    }
+                    _users.value = existingById.values.toList()
+                }
+            }
+            return result
+        }
+        return Result.success(_users.value.filter { it.id != current.id })
+    }
+
+    suspend fun fetchOwnerAuditLogs(limit: Int = 50): Result<List<OwnerAuditLogEntry>> {
+        val current = _currentUser.value
+        if (!current.isOfficialOwner && current.role != "owner") {
+            return Result.failure(SecurityException("Only the official owner can view owner audit logs."))
+        }
+        return if (SupabaseConfig.isConfigured && isCloudSyncActive()) {
+            supabaseRepo.ownerFetchAuditLog(limit)
+        } else {
+            Result.success(emptyList())
+        }
+    }
+
+    suspend fun ownerTransferOwnership(targetUserId: String): Result<Unit> {
+        if (!guardWritable("Ownership transfer")) {
+            return Result.failure(SecurityException("Ownership transfer is disabled in preview mode."))
+        }
+        val current = _currentUser.value
+        if (!current.isOfficialOwner && current.role != "owner") {
+            return Result.failure(SecurityException("Only the current official owner can transfer ownership."))
+        }
+        return supabaseRepo.ownerTransferOwnership(targetUserId)
+    }
+
+    fun startOwnerPreviewAsUser(
+        target: User,
+        targetTheme: AppTheme? = null,
+        targetBackground: ChatBackgroundPreset? = null
+    ): Result<Unit> {
+        val current = _currentUser.value
+        if (!current.isOfficialOwner && current.role != "owner") {
+            return Result.failure(SecurityException("Only the official owner can initiate user preview."))
+        }
+        val session = OwnerPreviewSession(
+            realOwner = current,
+            previewedUser = target,
+            snapshotTheme = _theme.value,
+            snapshotBackground = _chatBackground.value
+        )
+        _ownerPreviewSession.value = session
+        _currentUser.value = target.copy(
+            role = "member",
+            isOfficialOwner = false
+        )
+        if (targetTheme != null) {
+            _theme.value = targetTheme
+        }
+        if (targetBackground != null) {
+            _chatBackground.value = targetBackground
+        }
+        _dms.value = emptyMap()
+        _activePartnerId.value = null
+        _previewReadOnlyNotice.value = null
+        if (SupabaseConfig.isConfigured && _sessionMode.value == SessionMode.AUTHENTICATED) {
+            ioScope.launch { runCatching { supabaseRepo.ownerLogPreviewAction(target.id, "PREVIEW_STARTED") } }
+        }
+        return Result.success(Unit)
+    }
+
+    fun exitOwnerPreview() {
+        val session = _ownerPreviewSession.value ?: return
+        _currentUser.value = session.realOwner
+        _theme.value = session.snapshotTheme
+        _chatBackground.value = session.snapshotBackground
+        _ownerPreviewSession.value = null
+        _previewReadOnlyNotice.value = null
+        if (SupabaseConfig.isConfigured && _sessionMode.value == SessionMode.AUTHENTICATED) {
+            ioScope.launch { runCatching { supabaseRepo.ownerLogPreviewAction(session.previewedUser.id, "PREVIEW_ENDED") } }
+        }
+    }
+
+    fun setUsersForTesting(users: List<User>) {
+        _users.value = users
+    }
+
+    fun unlockRoleGatewayForTesting(reviewerRole: String? = null) {
+        _isRoleGatewayUnlocked.value = true
+        _safetyReviewerRole.value = reviewerRole
     }
 
     /**
@@ -1567,6 +1711,7 @@ class EchoTalkRepository private constructor() {
     ): Boolean {
         val room = _rooms.value.find { it.id == roomId } ?: return false
         if (room.locked || !room.isOpen) return false
+        if (!guardWritable("Sending room messages")) return false
         if (!RateLimiter.allowAction("room_msg:$roomId", capacity = 8.0, refillPerSecond = 2.0)) return false
 
         val cloudActive = isCloudSyncActive()
@@ -1833,6 +1978,9 @@ class EchoTalkRepository private constructor() {
         safetyCaseId: String? = null,
         safetyBlurred: Boolean = false
     ): Pair<Boolean, String?> {
+        if (!guardWritable("Sending direct messages")) {
+            return Pair(false, "Action disabled in preview mode")
+        }
         val recipient = _users.value.find { it.id == recipientId }
             ?: return Pair(false, "User not found")
 
@@ -2500,6 +2648,7 @@ class EchoTalkRepository private constructor() {
      * Toggles like state on a user with spring pop & like count adjustment
      */
     fun toggleLikeUser(userId: String): Boolean {
+        if (!guardWritable("Liking users")) return false
         var isNowLiked = false
         var wasLiked = false
         _users.value = _users.value.map { u ->
@@ -2522,6 +2671,7 @@ class EchoTalkRepository private constructor() {
      * Sends or toggles friend request with instant status update
      */
     fun sendFriendRequest(userId: String) {
+        if (!guardWritable("Friend requests")) return
         _users.value = _users.value.map { u ->
             if (u.id == userId) {
                 when (u.friendStatus) {

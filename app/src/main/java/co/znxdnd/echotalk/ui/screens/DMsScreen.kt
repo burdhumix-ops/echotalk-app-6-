@@ -283,12 +283,16 @@ fun DMsScreen(
     var lastKnownIncomingDmId by remember(activePartnerId) { mutableStateOf<String?>(null) }
     var dmHistoryInitialized by remember(activePartnerId) { mutableStateOf(false) }
 
+    val ownerPreviewSession by repository.ownerPreviewSession.collectAsState()
+
     // Persist DM search state & settled searches locally
-    LaunchedEffect(searchQuery, selectedFolderTab) {
-        personalizationManager.setLastDmSearchState(searchQuery, selectedFolderTab)
-        if (searchQuery.trim().length >= 2) {
-            delay(700)
-            personalizationManager.recordDmSearch(searchQuery)
+    LaunchedEffect(searchQuery, selectedFolderTab, ownerPreviewSession) {
+        if (ownerPreviewSession == null) {
+            personalizationManager.setLastDmSearchState(searchQuery, selectedFolderTab)
+            if (searchQuery.trim().length >= 2) {
+                delay(700)
+                personalizationManager.recordDmSearch(searchQuery)
+            }
         }
     }
 
@@ -309,6 +313,105 @@ fun DMsScreen(
                 recordDuration += 1
             }
         }
+    }
+
+    if (ownerPreviewSession != null) {
+        val isAuroraShield = ThemeManager.colors.isAuroraPulse
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .echoScreenBackground()
+                .padding(24.dp)
+                .testTag("preview_dm_privacy_shield"),
+            contentAlignment = Alignment.Center
+        ) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 520.dp)
+                    .padding(16.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = echoAdaptiveSurfaceColor(
+                        tint = AuroraGlassTint.DIALOG,
+                        fallback = MaterialTheme.colorScheme.surfaceVariant
+                    )
+                ),
+                border = if (isAuroraShield) {
+                    auroraGlassBorder(1f, AuroraGlassTint.DIALOG)
+                } else {
+                    BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(64.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = "Shielded",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    }
+
+                    Text(
+                        text = "Private Messages Protected",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+
+                    Text(
+                        text = "Direct messages and sensitive personal information are protected while previewing ${currentUser.name}'s account (${currentUser.handle}). Private chats remain strictly inaccessible in read-only preview mode.",
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 20.sp
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Button(
+                        onClick = { repository.exitOwnerPreview() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("dm_shield_exit_preview_button"),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Exit Preview",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Exit Preview",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+        return
     }
 
     val adaptiveLayout = rememberAdaptiveLayoutState()

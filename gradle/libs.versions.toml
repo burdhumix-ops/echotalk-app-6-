@@ -46,6 +46,7 @@ ktor = "3.2.2"
 kotlinxSerializationJson = "1.8.1"
 desugarJdkLibs = "2.1.4"
 livekit = "2.29.1"
+androidxWindow = "1.3.0"
 
 
 [libraries]
@@ -112,6 +113,8 @@ ktor-client-cio = { group = "io.ktor", name = "ktor-client-cio", version.ref = "
 kotlinx-serialization-json = { group = "org.jetbrains.kotlinx", name = "kotlinx-serialization-json", version.ref = "kotlinxSerializationJson" }
 desugar-jdk-libs = { group = "com.android.tools", name = "desugar_jdk_libs", version.ref = "desugarJdkLibs" }
 livekit-android = { group = "io.livekit", name = "livekit-android", version.ref = "livekit" }
+androidx-compose-material3-windowsize = { group = "androidx.compose.material3", name = "material3-window-size-class" }
+androidx-window = { group = "androidx.window", name = "window", version.ref = "androidxWindow" }
 
 
 [plugins]

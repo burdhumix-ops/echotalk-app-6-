@@ -57,22 +57,37 @@ object AuthIdentifierParser {
 
 object UsernameValidator {
     private val USERNAME_REGEX = Regex("^[a-z0-9._]{3,20}$")
+    const val RESERVED_OWNER_HANDLE = "zavier"
+    const val RESERVED_OWNER_ERROR = "Username @zavier is reserved for the official app owner"
 
     fun normalize(input: String): String {
         return input.trim().removePrefix("@").trim().lowercase()
+    }
+
+    fun isReserved(username: String): Boolean {
+        return normalize(username) == RESERVED_OWNER_HANDLE
+    }
+
+    fun isAllowedForCurrentUser(username: String, isCurrentOfficialOwner: Boolean): Boolean {
+        if (!isValid(username)) return false
+        if (isReserved(username)) return isCurrentOfficialOwner
+        return true
     }
 
     fun isValid(username: String): Boolean {
         return USERNAME_REGEX.matches(normalize(username))
     }
 
-    fun validationErrorOrNull(rawInput: String): String? {
+    fun validationErrorOrNull(rawInput: String, allowReservedOwner: Boolean = false): String? {
         val clean = normalize(rawInput)
         if (clean.isEmpty()) return "Choose a username (3-20 characters)"
         if (clean.length < 3) return "Username must be at least 3 characters"
         if (clean.length > 20) return "Username must be 20 characters or fewer"
         if (!USERNAME_REGEX.matches(clean)) {
             return "Use only letters, numbers, dots, and underscores"
+        }
+        if (!allowReservedOwner && isReserved(clean)) {
+            return RESERVED_OWNER_ERROR
         }
         return null
     }
@@ -95,7 +110,7 @@ object UsernameValidator {
             val maxBaseLen = (20 - suffix.length).coerceAtLeast(1)
             val truncatedBase = base.take(maxBaseLen).trimEnd('.', '_').ifBlank { "echo" }
             val candidate = (truncatedBase + suffix).take(20)
-            if (isValid(candidate) && candidate != base) {
+            if (isValid(candidate) && candidate != base && !isReserved(candidate)) {
                 candidates.add(candidate)
             }
         }

@@ -23,6 +23,7 @@ data class User(
     val audioPreviewTitle: String = "Ambient Chillout (5s)",
     val ipVerified: Boolean = true,
     val isVerified: Boolean = false, // Blue tick verification badge
+    val isOfficialOwner: Boolean = false, // Official app owner (e.g. Zavier)
     val verificationStatus: String = "none", // "none", "pending", "approved", "rejected"
     val verificationPhotoUrl: String? = null,
     val verificationSubmittedAt: Long? = null,
