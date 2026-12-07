@@ -146,11 +146,12 @@ fun ChangePasswordDialog(
                 )
             isUpdating = false
             result.onSuccess {
-                view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM)
-                Toast.makeText(context, successToastText, Toast.LENGTH_SHORT).show()
+                // Non-essential device feedback must never block the successful account-state callback.
+                runCatching { view.performHapticFeedback(EchoHapticManager.HAPTIC_CONFIRM) }
                 onPasswordUpdated()
+                runCatching { Toast.makeText(context, successToastText, Toast.LENGTH_SHORT).show() }
             }.onFailure { err ->
-                view.performHapticFeedback(EchoHapticManager.HAPTIC_REJECT)
+                runCatching { view.performHapticFeedback(EchoHapticManager.HAPTIC_REJECT) }
                 errorMessage = err.message?.takeIf { it.isNotBlank() } ?: "Could not update password."
             }
         }

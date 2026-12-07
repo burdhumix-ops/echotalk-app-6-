@@ -37,10 +37,19 @@ object EchoAnimations {
 
     val SmoothEaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-    fun isMotionReduced(): Boolean = reduceMotionGlobal || animationLevelGlobal == AnimationLevel.OFF
+    /**
+     * CI/Robolectric tests disable continuous motion so Compose/Espresso can reach a stable idle
+     * state. This property is injected only into Gradle's unit-test JVM; Android app processes do
+     * not receive it, so normal in-app animations remain unchanged.
+     */
+    private fun isAutomatedTestRuntime(): Boolean =
+        runCatching { System.getProperty("echotalk.testMode") == "true" }.getOrDefault(false)
+
+    fun isMotionReduced(): Boolean =
+        reduceMotionGlobal || animationLevelGlobal == AnimationLevel.OFF || isAutomatedTestRuntime()
 
     fun durationScale(): Float = when {
-        reduceMotionGlobal -> 0f
+        isMotionReduced() -> 0f
         liteModeGlobal -> minOf(animationLevelGlobal.durationScale, 0.5f)
         else -> animationLevelGlobal.durationScale
     }

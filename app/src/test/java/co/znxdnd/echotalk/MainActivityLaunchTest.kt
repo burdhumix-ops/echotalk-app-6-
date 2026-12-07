@@ -28,6 +28,7 @@ import co.znxdnd.echotalk.security.AppLockManager
 import co.znxdnd.echotalk.worker.BackgroundTaskCoordinator
 import co.znxdnd.echotalk.worker.SyncWorker
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -125,7 +126,14 @@ class MainActivityLaunchTest {
     fun appCheckHelper_whenFirebaseConfigured_persistsDebugTokenWhenProvided() {
         val app = ApplicationProvider.getApplicationContext<Application>()
         FirebaseApp.clearInstancesForTest()
-        val firebaseApp = FirebaseApp.initializeApp(app)
+        // CI intentionally has no google-services.json. Supply explicit non-secret test options
+        // so this test validates App Check behavior rather than depending on a local Firebase file.
+        val testOptions = FirebaseOptions.Builder()
+            .setApplicationId("1:1234567890:android:1234567890abcdef")
+            .setApiKey("test-api-key")
+            .setProjectId("echotalk-test")
+            .build()
+        val firebaseApp = FirebaseApp.initializeApp(app, testOptions)
         assertNotNull(firebaseApp)
 
         val debugToken = "verified-debug-secret-999"

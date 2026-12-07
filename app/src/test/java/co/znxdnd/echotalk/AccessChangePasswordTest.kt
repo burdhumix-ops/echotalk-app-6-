@@ -192,7 +192,7 @@ class AccessChangePasswordTest {
         composeRule.onNodeWithTag("change_password_confirm_input").performTextReplacement("StrongPass#2026!")
         composeRule.onNodeWithTag("change_password_submit_button").performClick()
 
-        composeRule.waitForIdle()
+        composeRule.waitUntil(timeoutMillis = 5_000) { dismissedOnSuccess }
         assertEquals("OldPass123!", submittedCurrent)
         assertEquals("StrongPass#2026!", submittedNew)
         assertTrue(dismissedOnSuccess)

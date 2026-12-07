@@ -55,7 +55,7 @@ fun AuroraPulseLivingBackground(
     val context = LocalContext.current
     val personalizationManager = remember(context) { PersonalizationManager.getInstance(context) }
     val pConfig by personalizationManager.config.collectAsState()
-    val motionEnabled = !EchoAnimations.reduceMotionGlobal &&
+    val motionEnabled = !EchoAnimations.isMotionReduced() &&
         pConfig.animationLevel != AnimationLevel.OFF &&
         pConfig.performanceMode != co.znxdnd.echotalk.data.personalization.PerformanceMode.BATTERY_SAVER
 

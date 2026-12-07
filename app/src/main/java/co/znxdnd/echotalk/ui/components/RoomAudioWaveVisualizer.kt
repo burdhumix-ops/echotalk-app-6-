@@ -77,41 +77,48 @@ fun RoomAudioWaveVisualizer(
 ) {
     var visualizerMode by remember { mutableStateOf(initialMode) }
 
-    // Infinite transition drives continuous phase drifting and fluid wave movement
-    val infiniteTransition = rememberInfiniteTransition(label = "RoomWaveInfiniteTransition")
-
-    // Phase angle for primary fluid wave
-    val wavePhase1 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase1"
-    )
-
-    // Phase angle for secondary harmonic wave
-    val wavePhase2 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (-2 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase2"
-    )
-
-    // Phase angle for tertiary micro-ripple wave
-    val wavePhase3 by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (4 * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase3"
-    )
+    // Keep the visualizer deterministic in reduced-motion and automated test environments.
+    val wavePhase1: Float
+    val wavePhase2: Float
+    val wavePhase3: Float
+    if (EchoAnimations.isMotionReduced()) {
+        wavePhase1 = 0f
+        wavePhase2 = 0f
+        wavePhase3 = 0f
+    } else {
+        // Infinite transition drives continuous phase drifting and fluid wave movement.
+        val infiniteTransition = rememberInfiniteTransition(label = "RoomWaveInfiniteTransition")
+        val animatedWavePhase1 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wavePhase1"
+        )
+        val animatedWavePhase2 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (-2 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3600, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wavePhase2"
+        )
+        val animatedWavePhase3 by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (4 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wavePhase3"
+        )
+        wavePhase1 = animatedWavePhase1
+        wavePhase2 = animatedWavePhase2
+        wavePhase3 = animatedWavePhase3
+    }
 
     // Dynamic amplitude based on active speech vs ambient baseline
     val targetAmp = if (speakerState.isSpeaking) speakerState.amplitude.coerceIn(0.25f, 1.0f) else 0.08f
@@ -638,47 +645,58 @@ fun SpeakerAvatarWaveHalo(
     haloColor: Color = Color(0xFF10B981),
     content: @Composable () -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "SpeakerHaloTransition")
-
-    val pulseScale1 by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.35f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseScale1"
-    )
-
-    val pulseAlpha1 by infiniteTransition.animateFloat(
-        initialValue = 0.70f,
-        targetValue = 0.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseAlpha1"
-    )
-
-    val pulseScale2 by infiniteTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 1.55f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, delayMillis = 400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseScale2"
-    )
-
-    val pulseAlpha2 by infiniteTransition.animateFloat(
-        initialValue = 0.50f,
-        targetValue = 0.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1800, delayMillis = 400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pulseAlpha2"
-    )
+    val pulseScale1: Float
+    val pulseAlpha1: Float
+    val pulseScale2: Float
+    val pulseAlpha2: Float
+    if (isSpeaking && !EchoAnimations.isMotionReduced()) {
+        val infiniteTransition = rememberInfiniteTransition(label = "SpeakerHaloTransition")
+        val animatedPulseScale1 by infiniteTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.35f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseScale1"
+        )
+        val animatedPulseAlpha1 by infiniteTransition.animateFloat(
+            initialValue = 0.70f,
+            targetValue = 0.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseAlpha1"
+        )
+        val animatedPulseScale2 by infiniteTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.55f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, delayMillis = 400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseScale2"
+        )
+        val animatedPulseAlpha2 by infiniteTransition.animateFloat(
+            initialValue = 0.50f,
+            targetValue = 0.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1800, delayMillis = 400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "pulseAlpha2"
+        )
+        pulseScale1 = animatedPulseScale1
+        pulseAlpha1 = animatedPulseAlpha1
+        pulseScale2 = animatedPulseScale2
+        pulseAlpha2 = animatedPulseAlpha2
+    } else {
+        pulseScale1 = 1f
+        pulseAlpha1 = 0f
+        pulseScale2 = 1f
+        pulseAlpha2 = 0f
+    }
 
     Box(
         modifier = modifier.testTag("speaker_avatar_wave_halo"),

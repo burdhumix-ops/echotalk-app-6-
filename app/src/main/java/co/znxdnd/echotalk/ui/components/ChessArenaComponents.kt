@@ -415,7 +415,8 @@ fun TournamentChessBoard(
     onDragMove: ((fromRow: Int, fromCol: Int, toRow: Int, toCol: Int) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val motionReduced = liteMode || animationSpeed == ChessAnimationSpeed.INSTANT || ChessHaptics.isSystemMotionReduced(context)
+    val motionReduced = liteMode || animationSpeed == ChessAnimationSpeed.INSTANT ||
+        ChessHaptics.isSystemMotionReduced(context) || EchoAnimations.isMotionReduced()
     val files = listOf("a", "b", "c", "d", "e", "f", "g", "h")
 
     val legalTargets = remember(boardState.fen, selectedSquare) {

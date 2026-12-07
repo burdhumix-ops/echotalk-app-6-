@@ -69,6 +69,9 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all { testTask ->
+        // Continuous Compose animations keep Espresso's idling resource busy under Robolectric.
+        // This flag is present only in unit-test worker JVMs and never in the installed app.
+        testTask.systemProperty("echotalk.testMode", "true")
         val localJarDir = File("/home/appuser/.m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
         val homeJarDir = File(System.getProperty("user.home"), ".m2/repository/org/robolectric/android-all-instrumented/16-robolectric-13921718-i7")
         val resolvedDir = when {

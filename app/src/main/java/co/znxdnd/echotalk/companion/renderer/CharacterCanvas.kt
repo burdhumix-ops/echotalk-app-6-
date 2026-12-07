@@ -25,6 +25,7 @@ import co.znxdnd.echotalk.companion.physics.CharacterCollider
 import co.znxdnd.echotalk.companion.physics.ClimbingState
 import co.znxdnd.echotalk.companion.physics.ContactResult
 import co.znxdnd.echotalk.companion.physics.SurfaceRegistry
+import co.znxdnd.echotalk.ui.components.EchoAnimations
 
 /**
  * Interactive local-first Compose Canvas integrating [CharacterController], fixed-timestep
@@ -46,7 +47,7 @@ fun CharacterCanvas(
     var latestColliderContact by remember { mutableStateOf<ContactResult?>(null) }
 
     LaunchedEffect(animationManager, controller, registry, isPaused) {
-        if (isPaused) {
+        if (isPaused || EchoAnimations.isMotionReduced()) {
             controller.pause()
             return@LaunchedEffect
         }

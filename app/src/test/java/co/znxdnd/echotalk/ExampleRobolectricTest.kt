@@ -2111,7 +2111,9 @@ class ExampleRobolectricTest {
   fun `repository phase 2 helpers prevent duplicate submits, retry failed msgs, preserve scroll and restore deletes`() {
     co.znxdnd.echotalk.utils.RateLimiter.resetForTesting()
     val repo = EchoTalkRepository.getInstance()
-    repo.loadDemoFixturesForTesting("u-test-phase2")
+    // Keep this test fully local and independent from whichever account ran before it.
+    repo.clearSessionOnLogout()
+    repo.loadDemoFixturesForTesting()
 
     // Duplicate submission suppression
     assertFalse(repo.isDuplicateSubmission("dm:u-lucas", "Hello once"))
