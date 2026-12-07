@@ -1143,7 +1143,7 @@ private fun CreateAccountFlow(
                                 keyboardType = KeyboardType.Number,
                                 imeAction = ImeAction.Done
                             ),
-                            keyboardActions = KeyboardActions(onDone = onVerifyOtp),
+                            keyboardActions = KeyboardActions(onDone = { onVerifyOtp() }),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .defaultMinSize(minHeight = 56.dp)
