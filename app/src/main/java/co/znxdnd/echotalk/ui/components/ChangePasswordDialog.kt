@@ -131,7 +131,7 @@ fun ChangePasswordDialog(
         )
         if (localValidationError != null) {
             errorMessage = localValidationError
-            view.performHapticFeedback(EchoHapticManager.HAPTIC_REJECT)
+            runCatching { view.performHapticFeedback(EchoHapticManager.HAPTIC_REJECT) }
             return
         }
 

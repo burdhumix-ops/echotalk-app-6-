@@ -495,7 +495,7 @@ fun DMsScreen(
 
         val partnerThread = dms[activePartner.id] ?: emptyList()
         val dmHasMoreMap by repository.dmHasMore.collectAsState()
-        val hasMoreOlderDms = SupabaseConfig.isConfigured && (dmHasMoreMap[activePartner.id] == true)
+        val hasMoreOlderDms = SupabaseConfig.isNetworkEnabled && (dmHasMoreMap[activePartner.id] == true)
         var isLoadingOlderDms by remember(activePartner.id) { mutableStateOf(false) }
         val consecutiveCount = partnerThread.takeLastWhile { it.sender != currentUser.name }.size
         val myConsecutiveCount = partnerThread.takeLastWhile { it.sender == currentUser.name }.size
@@ -1138,7 +1138,7 @@ fun DMsScreen(
             // One-time dismissible safety note for non-friends, stored locally in DataStore by conversation ID
             var resolvedConversationId by remember(activePartner.id) { mutableStateOf(activePartner.id) }
             LaunchedEffect(activePartner.id) {
-                val canLookupCloudConv = SupabaseConfig.isConfigured &&
+                val canLookupCloudConv = SupabaseConfig.isNetworkEnabled &&
                     !repository.isPreSignInPreviewSession.value &&
                     SupabaseSocialRepository.getInstance().currentUid() != null
                 if (canLookupCloudConv) {
@@ -1283,7 +1283,7 @@ fun DMsScreen(
                                 sendingChallenge = true
                                 coroutineScope.launch {
                                     val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
-                                    val canCreateOnline = SupabaseConfig.isConfigured &&
+                                    val canCreateOnline = SupabaseConfig.isNetworkEnabled &&
                                         !repository.isPreSignInPreviewSession.value &&
                                         !repository.isOffline.value &&
                                         onlineRepo.currentUserId() != null

@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import co.znxdnd.echotalk.data.personalization.AnimationLevel
+import co.znxdnd.echotalk.utils.AppRuntimeMode
 import kotlinx.coroutines.delay
 
 /**
@@ -42,8 +43,7 @@ object EchoAnimations {
      * state. This property is injected only into Gradle's unit-test JVM; Android app processes do
      * not receive it, so normal in-app animations remain unchanged.
      */
-    private fun isAutomatedTestRuntime(): Boolean =
-        runCatching { System.getProperty("echotalk.testMode") == "true" }.getOrDefault(false)
+    private fun isAutomatedTestRuntime(): Boolean = AppRuntimeMode.isAutomatedTestRuntime()
 
     fun isMotionReduced(): Boolean =
         reduceMotionGlobal || animationLevelGlobal == AnimationLevel.OFF || isAutomatedTestRuntime()

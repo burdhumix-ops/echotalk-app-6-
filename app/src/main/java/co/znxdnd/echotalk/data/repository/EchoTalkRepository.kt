@@ -385,7 +385,7 @@ class EchoTalkRepository private constructor() {
 
     private fun isCloudSyncActive(): Boolean =
         _sessionMode.value == SessionMode.AUTHENTICATED &&
-            SupabaseConfig.isConfigured &&
+            SupabaseConfig.isNetworkEnabled &&
             !_isPreSignInPreviewSession.value &&
             !isOwnerPreviewActive()
 

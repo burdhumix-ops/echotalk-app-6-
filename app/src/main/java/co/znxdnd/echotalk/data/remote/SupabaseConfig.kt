@@ -1,6 +1,7 @@
 package co.znxdnd.echotalk.data.remote
 
 import co.znxdnd.echotalk.BuildConfig
+import co.znxdnd.echotalk.utils.AppRuntimeMode
 
 /**
  * Central configuration holder for Supabase Free-Tier backend.
@@ -44,6 +45,13 @@ object SupabaseConfig {
 
     val isConfigured: Boolean
         get() = isValidConfig(url, publishableKey)
+
+    /**
+     * Configuration remains visible to tests and diagnostics, but automated UI tests never open
+     * real Supabase HTTP/WebSocket connections. Installed app processes are unaffected.
+     */
+    val isNetworkEnabled: Boolean
+        get() = isConfigured && !AppRuntimeMode.isAutomatedTestRuntime()
 
     fun isValidConfig(candidateUrl: String, candidateKey: String): Boolean {
         val cleanUrl = candidateUrl.trim().trim('"', '\'')

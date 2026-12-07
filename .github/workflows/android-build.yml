@@ -158,17 +158,6 @@ jobs:
           print(f"Verified non-empty BuildConfig.SUPABASE_URL and BuildConfig.SUPABASE_PUBLISHABLE_KEY in {len(apks)} APK build(s).")
           PY
 
-      - name: Upload unit test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/test-results/testDebugUnitTest/
-          if-no-files-found: ignore
-          retention-days: 14
-
       - name: Clean up untracked .env
         if: always()
         run: rm -f .env
@@ -228,6 +217,17 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest
+
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Clean up untracked .env
         if: always()

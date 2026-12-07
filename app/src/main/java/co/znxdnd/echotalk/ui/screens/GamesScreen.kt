@@ -1098,7 +1098,7 @@ fun ChessGameView(
     // Observe real-time multiplayer moves via Supabase arcade_sessions for non-online DM quick games
     LaunchedEffect(matchId, currentMode) {
         if (currentMode == "online" || currentMode == "puzzle") return@LaunchedEffect
-        if (!SupabaseConfig.isConfigured || repository.isPreSignInPreviewSession.value) return@LaunchedEffect
+        if (!SupabaseConfig.isNetworkEnabled || repository.isPreSignInPreviewSession.value) return@LaunchedEffect
         try {
             SupabaseSocialRepository.getInstance().observeArcadeSessionRealtime(matchId).collect { remoteState ->
                 if (remoteState != null && remoteState.updatedAt > lastSyncedTimestamp &&
@@ -1158,7 +1158,7 @@ fun ChessGameView(
         if (currentMode == "puzzle") return
         val now = System.currentTimeMillis()
         lastSyncedTimestamp = now
-        if (!SupabaseConfig.isConfigured || repository.isPreSignInPreviewSession.value) return
+        if (!SupabaseConfig.isNetworkEnabled || repository.isPreSignInPreviewSession.value) return
         val state = ArcadeGameState(
             gameId = matchId,
             gameType = "chess",

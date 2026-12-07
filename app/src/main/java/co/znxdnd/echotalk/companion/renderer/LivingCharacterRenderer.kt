@@ -25,6 +25,7 @@ import co.znxdnd.echotalk.companion.controller.LivingCompanionController
 import co.znxdnd.echotalk.companion.physics.KinematicsSanitizer
 import co.znxdnd.echotalk.companion.rig.CharacterRigPose
 import co.znxdnd.echotalk.ui.components.EchoAnimations
+import co.znxdnd.echotalk.utils.AppRuntimeMode
 import co.znxdnd.echotalk.utils.PerformanceManager
 import co.znxdnd.echotalk.utils.PerformanceProfile
 import kotlin.math.PI
@@ -47,8 +48,9 @@ fun LivingCharacterCanvas(
     val perfManager = remember(context) { PerformanceManager.getInstance(context) }
     val drawCache = remember { CharacterDrawCache() }
 
-    LaunchedEffect(controller, isPaused) {
-        if (isPaused) return@LaunchedEffect
+    val isAutomatedTestRuntime = AppRuntimeMode.isAutomatedTestRuntime()
+    LaunchedEffect(controller, isPaused, isAutomatedTestRuntime) {
+        if (isPaused || isAutomatedTestRuntime) return@LaunchedEffect
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameNanos ->

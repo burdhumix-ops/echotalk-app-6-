@@ -211,7 +211,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
             _uiState.value = _uiState.value.copy(isCheckingAvailability = true)
             val result = withContext(Dispatchers.IO) {
                 try {
-                    if (SupabaseConfig.isConfigured) {
+                    if (SupabaseConfig.isNetworkEnabled) {
                         SupabaseSocialRepository.getInstance()
                             .checkUsernameAvailability(username, _uiState.value.userId)
                     } else {
@@ -353,7 +353,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
             )
 
             val supabaseRepo = SupabaseSocialRepository.getInstance()
-            val canSaveCloud = SupabaseConfig.isConfigured &&
+            val canSaveCloud = SupabaseConfig.isNetworkEnabled &&
                 supabaseRepo.currentUid() != null &&
                 !repository.isPreSignInPreviewSession.value
 

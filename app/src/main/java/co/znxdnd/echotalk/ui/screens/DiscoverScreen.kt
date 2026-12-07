@@ -900,7 +900,7 @@ fun DiscoverScreen(
                 challengeErrorText = null
                 discoverScope.launch {
                     val onlineRepo = co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance()
-                    val onlineReady = co.znxdnd.echotalk.data.remote.SupabaseConfig.isConfigured &&
+                    val onlineReady = co.znxdnd.echotalk.data.remote.SupabaseConfig.isNetworkEnabled &&
                         !repository.isPreSignInPreviewSession.value &&
                         !repository.isOffline.value &&
                         onlineRepo.currentUserId() != null

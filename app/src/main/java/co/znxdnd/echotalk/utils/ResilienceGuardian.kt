@@ -299,7 +299,7 @@ object ResilienceGuardian {
                 try {
                     val recovered = queueManager.recoverStuckTasks()
                     val socialRepo = SupabaseSocialRepository.getInstance()
-                    if (SupabaseConfig.isConfigured && socialRepo.currentUid() != null) {
+                    if (SupabaseConfig.isNetworkEnabled && socialRepo.currentUid() != null) {
                         val s = repository.settings.value
                         socialRepo.ensureRealtimePresenceConnected(
                             ghostMode = s.ghostMode,
@@ -323,7 +323,7 @@ object ResilienceGuardian {
         guardianScope.launch {
             try {
                 resetSchemaCircuitBreaker()
-                if (SupabaseConfig.isConfigured && socialRepo.currentUid() != null) {
+                if (SupabaseConfig.isNetworkEnabled && socialRepo.currentUid() != null) {
                     val s = repository.settings.value
                     socialRepo.reconnectActiveChannels(
                         ghostMode = s.ghostMode,

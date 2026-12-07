@@ -145,7 +145,7 @@ fun ChessOnlineArenaView(
     val pendingNavigation by onlineRepo.pendingNavigation.collectAsState()
 
     val myUserId = onlineRepo.currentUserId()
-    val isOnlineAvailable = SupabaseConfig.isConfigured && !isPreviewSession && !myUserId.isNullOrBlank()
+    val isOnlineAvailable = SupabaseConfig.isNetworkEnabled && !isPreviewSession && !myUserId.isNullOrBlank()
 
     var phase by remember { mutableStateOf(OnlineArenaPhase.LOBBY) }
     var selectedPreset by remember { mutableStateOf(ChessTimeControlPreset.BLITZ_5_0) }

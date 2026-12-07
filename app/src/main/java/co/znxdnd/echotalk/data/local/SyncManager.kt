@@ -94,7 +94,7 @@ class SyncManager private constructor(private val context: Context) {
                     Log.w(TAG, "SyncWorker immediate queue fallback: ${t.message}")
                 }
 
-                if (!co.znxdnd.echotalk.data.remote.SupabaseConfig.isConfigured) {
+                if (!co.znxdnd.echotalk.data.remote.SupabaseConfig.isNetworkEnabled) {
                     _lastError.value = "Supabase backend not configured yet"
                     _syncState.value = SyncState.IDLE
                     return@launch

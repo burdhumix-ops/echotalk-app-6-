@@ -333,7 +333,7 @@ class MainActivity : ComponentActivity() {
                                 notificationPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         }
-                        if (SupabaseConfig.isConfigured &&
+                        if (SupabaseConfig.isNetworkEnabled &&
                             !repository.isPreSignInPreviewSession.value &&
                             repository.sessionMode.value == SessionMode.AUTHENTICATED
                         ) {
@@ -1186,7 +1186,7 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         co.znxdnd.echotalk.audio.ChessHaptics.getInstance(this).isAppInForeground = false
         LivingCompanionController.getInstance(this).onAppBackgrounded()
-        if (SupabaseConfig.isConfigured &&
+        if (SupabaseConfig.isNetworkEnabled &&
             !repository.isPreSignInPreviewSession.value &&
             !repository.isOwnerPreviewActive() &&
             repository.sessionMode.value == SessionMode.AUTHENTICATED
@@ -1215,7 +1215,7 @@ class MainActivity : ComponentActivity() {
         LivingCompanionController.getInstance(this).onAppForegrounded()
         val queueMgr = co.znxdnd.echotalk.data.local.OfflineQueueManager.getInstance(this)
         co.znxdnd.echotalk.utils.ResilienceGuardian.onAppForegrounded(this, repository, queueMgr)
-        if (SupabaseConfig.isConfigured &&
+        if (SupabaseConfig.isNetworkEnabled &&
             !repository.isPreSignInPreviewSession.value &&
             !repository.isOwnerPreviewActive() &&
             repository.sessionMode.value == SessionMode.AUTHENTICATED
@@ -1239,7 +1239,7 @@ class MainActivity : ComponentActivity() {
         co.znxdnd.echotalk.audio.ChessHaptics.getInstance(this).isAppInForeground = false
         LivingCompanionController.getInstance(this).onAppBackgrounded()
         co.znxdnd.echotalk.security.AppLockManager.getInstance(this).onAppBackgrounded()
-        if (SupabaseConfig.isConfigured) {
+        if (SupabaseConfig.isNetworkEnabled) {
             SupabaseSocialRepository.getInstance().stopGlobalPresence()
         }
         soundscapePlayer.stop()

@@ -130,7 +130,7 @@ fun EditProfileDialog(
 
     // Refresh profile & identity limits from server before editing so values are authoritative.
     LaunchedEffect(currentUser.id) {
-        val canQueryCloud = SupabaseConfig.isConfigured && supabaseRepo.currentUid() != null
+        val canQueryCloud = SupabaseConfig.isNetworkEnabled && supabaseRepo.currentUid() != null
         if (!canQueryCloud) return@LaunchedEffect
         isRefreshingServer = true
         val refreshedProfile = supabaseRepo.fetchCurrentProfile().getOrNull()
@@ -324,7 +324,7 @@ fun EditProfileDialog(
                                             audioPreviewTitle = audioPreviewTitle
                                         )
 
-                                        val canSaveCloud = SupabaseConfig.isConfigured &&
+                                        val canSaveCloud = SupabaseConfig.isNetworkEnabled &&
                                             supabaseRepo.currentUid() != null &&
                                             !repository.isPreSignInPreviewSession.value
                                         if (!canSaveCloud) {
