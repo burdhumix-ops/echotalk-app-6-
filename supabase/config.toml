@@ -13,6 +13,10 @@ major_version = 15
 enabled = true
 enable_signup = true
 
+[auth.email.template.confirmation]
+subject = "Your EchoTalks verification code"
+content_path = "./supabase/templates/confirmation.html"
+
 [functions.send-push-notification]
 verify_jwt = true
 
