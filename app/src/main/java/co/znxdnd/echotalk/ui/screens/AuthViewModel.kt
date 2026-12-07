@@ -54,6 +54,9 @@ data class AuthUiState(
     val signUpPassword: String = "",
     val signUpPasswordVisible: Boolean = false,
     val signUpEmailError: String? = null,
+    val signUpOtp: String = "",
+    val signUpOtpError: String? = null,
+    val signUpStatusMessage: String? = null,
     val signUpPasswordError: String? = null,
     val passwordStrength: PasswordStrengthResult = PasswordStrengthEvaluator.evaluate(""),
     val signUpUsername: String = "",
@@ -77,6 +80,8 @@ class AuthViewModel(
         private const val KEY_MODE = "auth_mode"
         private const val KEY_SIGNUP_STEP = "signup_step"
         private const val KEY_SIGNUP_UID = "signup_uid"
+        private const val KEY_SIGNUP_EMAIL = "signup_email"
+        private const val KEY_SIGNUP_OTP_PENDING = "signup_otp_pending"
         private const val KEY_SIGNUP_USERNAME = "signup_username"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_COOLDOWN_UNTIL_MS = "cooldown_until_ms"
@@ -100,7 +105,7 @@ class AuthViewModel(
         }
         val restoredUsername = _uiState.value.signUpUsername
         if (_uiState.value.mode == AuthScreenMode.CREATE_ACCOUNT &&
-            _uiState.value.signUpStep == 2 &&
+            _uiState.value.signUpStep == 3 &&
             UsernameValidator.isValid(restoredUsername)
         ) {
             scheduleUsernameAvailabilityCheck(restoredUsername, immediate = true)
@@ -115,13 +120,15 @@ class AuthViewModel(
 
         val step = (savedStateHandle.get<Int>(KEY_SIGNUP_STEP) ?: 1).coerceIn(1, 3)
         val uid = savedStateHandle.get<String>(KEY_SIGNUP_UID).orEmpty()
+        val email = savedStateHandle.get<String>(KEY_SIGNUP_EMAIL).orEmpty()
         val username = savedStateHandle.get<String>(KEY_SIGNUP_USERNAME).orEmpty()
         val failed = (savedStateHandle.get<Int>(KEY_FAILED_ATTEMPTS) ?: 0).coerceAtLeast(0)
 
         return AuthUiState(
             mode = initialMode,
-            signUpStep = if (uid.isBlank() && step > 1) 1 else step,
+            signUpStep = if (uid.isBlank() && step == 3) 1 else step,
             signUpUid = uid,
+            signUpEmail = email,
             signUpUsername = username,
             failedAttempts = failed
         )
@@ -386,9 +393,26 @@ class AuthViewModel(
     // -------------------------------------------------------------------------
 
     fun onSignUpEmailChanged(value: String) {
+        val previousEmail = _uiState.value.signUpEmail.trim()
+        if (previousEmail.isNotBlank() && !previousEmail.equals(value.trim(), ignoreCase = true)) {
+            savedStateHandle[KEY_SIGNUP_OTP_PENDING] = false
+        }
+        savedStateHandle[KEY_SIGNUP_EMAIL] = value.trim()
         _uiState.value = _uiState.value.copy(
             signUpEmail = value,
             signUpEmailError = null,
+            signUpOtpError = null,
+            signUpStatusMessage = null,
+            bannerError = null
+        )
+    }
+
+    fun onSignUpOtpChanged(value: String) {
+        val digits = value.filter(Char::isDigit).take(6)
+        _uiState.value = _uiState.value.copy(
+            signUpOtp = digits,
+            signUpOtpError = null,
+            signUpStatusMessage = null,
             bannerError = null
         )
     }
@@ -444,11 +468,40 @@ class AuthViewModel(
             return
         }
 
-        // If user already completed Step 1 and navigated Back without signing out, resume Step 2 cleanly
+        // A user who backed out of the OTP screen can request the code again
+        // without attempting to create the same account a second time.
+        val pendingEmail = savedStateHandle.get<Boolean>(KEY_SIGNUP_OTP_PENDING) == true
+        if (pendingEmail) {
+            viewModelScope.launch {
+                _uiState.value = _uiState.value.copy(isLoading = true, bannerError = null)
+                val resend = authManager.resendSignUpEmailVerification(cleanEmail)
+                resend.fold(
+                    onSuccess = {
+                        savedStateHandle[KEY_SIGNUP_STEP] = 2
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            signUpStep = 2,
+                            signUpOtp = "",
+                            signUpOtpError = null,
+                            signUpStatusMessage = "A new verification code has been sent to $cleanEmail."
+                        )
+                    },
+                    onFailure = { err ->
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            bannerError = err.message ?: "Could not resend the verification code."
+                        )
+                    }
+                )
+            }
+            return
+        }
+
+        // If this account already has a verified session, resume the profile step.
         val activeUid = authManager.resolveActiveUserId()
         if (current.signUpUid.isNotBlank() && activeUid == current.signUpUid) {
-            savedStateHandle[KEY_SIGNUP_STEP] = 2
-            _uiState.value = current.copy(signUpStep = 2, bannerError = null)
+            savedStateHandle[KEY_SIGNUP_STEP] = 3
+            _uiState.value = current.copy(signUpStep = 3, bannerError = null)
             return
         }
 
@@ -459,22 +512,129 @@ class AuthViewModel(
 
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isLoading = true, bannerError = null)
-            val result = authManager.signUpAccountStep1(cleanEmail, current.signUpPassword)
+            val result = authManager.requestSignUpEmailVerification(cleanEmail, current.signUpPassword)
             result.fold(
-                onSuccess = { uid ->
-                    savedStateHandle[KEY_SIGNUP_UID] = uid
-                    savedStateHandle[KEY_SIGNUP_STEP] = 2
-                    _uiState.value = _uiState.value.copy(
-                        isLoading = false,
-                        signUpUid = uid,
-                        signUpStep = 2,
-                        bannerError = null
-                    )
+                onSuccess = { requiresOtp ->
+                    if (requiresOtp) {
+                        savedStateHandle[KEY_SIGNUP_EMAIL] = cleanEmail
+                        savedStateHandle[KEY_SIGNUP_OTP_PENDING] = true
+                        savedStateHandle[KEY_SIGNUP_STEP] = 2
+                        _uiState.value = _uiState.value.copy(
+                            isLoading = false,
+                            signUpEmail = cleanEmail,
+                            signUpOtp = "",
+                            signUpOtpError = null,
+                            signUpStatusMessage = "We sent a six-digit verification code to $cleanEmail.",
+                            signUpStep = 2,
+                            bannerError = null
+                        )
+                    } else {
+                        val uid = authManager.resolveActiveUserId().orEmpty()
+                        if (uid.isBlank()) {
+                            _uiState.value = _uiState.value.copy(
+                                isLoading = false,
+                                bannerError = "Account creation completed without an active session. Please try again."
+                            )
+                        } else {
+                            savedStateHandle[KEY_SIGNUP_UID] = uid
+                            savedStateHandle[KEY_SIGNUP_OTP_PENDING] = false
+                            savedStateHandle[KEY_SIGNUP_STEP] = 3
+                            _uiState.value = _uiState.value.copy(
+                                isLoading = false,
+                                signUpUid = uid,
+                                signUpEmail = cleanEmail,
+                                signUpStep = 3,
+                                bannerError = null
+                            )
+                        }
+                    }
                 },
                 onFailure = { err ->
                     _uiState.value = _uiState.value.copy(
                         isLoading = false,
                         bannerError = err.message ?: "Could not create account."
+                    )
+                }
+            )
+        }
+    }
+
+    fun submitSignUpEmailOtp() {
+        val current = _uiState.value
+        if (current.isLoading) return
+        val code = current.signUpOtp.trim()
+        val codeError = if (code.length != 6) "Enter the six-digit code from your email." else null
+        if (codeError != null) {
+            _uiState.value = current.copy(signUpOtpError = codeError)
+            return
+        }
+        if (!isNetworkConnected() && !isRobolectricEnvironment() && SupabaseConfig.isConfigured) {
+            _uiState.value = current.copy(bannerError = AuthConstants.OFFLINE_ERROR_MESSAGE)
+            return
+        }
+
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, bannerError = null)
+            val result = authManager.verifySignUpEmailVerification(current.signUpEmail, code)
+            result.fold(
+                onSuccess = { uid ->
+                    savedStateHandle[KEY_SIGNUP_UID] = uid
+                    savedStateHandle[KEY_SIGNUP_OTP_PENDING] = false
+                    savedStateHandle[KEY_SIGNUP_STEP] = 3
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        signUpUid = uid,
+                        signUpStep = 3,
+                        signUpOtp = "",
+                        signUpOtpError = null,
+                        signUpStatusMessage = null,
+                        bannerError = null
+                    )
+                    val username = _uiState.value.signUpUsername
+                    if (UsernameValidator.isValid(username)) {
+                        scheduleUsernameAvailabilityCheck(username, immediate = true)
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        signUpOtpError = if (err.message?.contains("token", ignoreCase = true) == true ||
+                            err.message?.contains("code", ignoreCase = true) == true
+                        ) "That code is incorrect or expired. Check it and try again." else null,
+                        bannerError = err.message ?: "Could not verify your email address."
+                    )
+                }
+            )
+        }
+    }
+
+    fun resendSignUpEmailOtp() {
+        val current = _uiState.value
+        if (current.isLoading) return
+        val email = current.signUpEmail.trim()
+        if (!AuthIdentifierParser.isValidEmailFormat(email)) {
+            _uiState.value = current.copy(bannerError = "Enter a valid email address first.")
+            return
+        }
+        if (!isNetworkConnected() && !isRobolectricEnvironment() && SupabaseConfig.isConfigured) {
+            _uiState.value = current.copy(bannerError = AuthConstants.OFFLINE_ERROR_MESSAGE)
+            return
+        }
+        viewModelScope.launch {
+            _uiState.value = _uiState.value.copy(isLoading = true, bannerError = null)
+            authManager.resendSignUpEmailVerification(email).fold(
+                onSuccess = {
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        signUpOtp = "",
+                        signUpOtpError = null,
+                        signUpStatusMessage = "A new verification code has been sent to $email."
+                    )
+                },
+                onFailure = { err ->
+                    _uiState.value = _uiState.value.copy(
+                        isLoading = false,
+                        bannerError = err.message ?: "Could not resend the verification code."
                     )
                 }
             )
@@ -534,10 +694,14 @@ class AuthViewModel(
     fun stepBackInSignUp() {
         val current = _uiState.value
         if (current.isLoading) return
-        if (current.signUpStep > 1) {
-            val prev = current.signUpStep - 1
-            savedStateHandle[KEY_SIGNUP_STEP] = prev
-            _uiState.value = current.copy(signUpStep = prev, bannerError = null)
+        if (current.signUpStep == 2) {
+            // Keep the pending request marker so Continue resends the code instead
+            // of trying to register the same email again.
+            savedStateHandle[KEY_SIGNUP_STEP] = 1
+            _uiState.value = current.copy(signUpStep = 1, bannerError = null, signUpStatusMessage = null)
+        } else if (current.signUpStep == 3) {
+            savedStateHandle[KEY_SIGNUP_STEP] = 1
+            _uiState.value = current.copy(signUpStep = 1, bannerError = null)
         } else {
             switchMode(AuthScreenMode.SIGN_IN)
         }
