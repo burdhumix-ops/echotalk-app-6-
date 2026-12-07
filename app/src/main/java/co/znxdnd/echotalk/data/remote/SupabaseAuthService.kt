@@ -370,6 +370,11 @@ class SupabaseAuthService private constructor(private val context: Context) {
             ?: return@withContext Result.failure(
                 IllegalStateException("Backend is not configured. Password change requires an active Supabase session.")
             )
+        if (isGoogleProviderSession()) {
+            return@withContext Result.failure(
+                IllegalStateException("Google sign-in accounts manage passwords through your Google Account.")
+            )
+        }
         try {
             client.auth.updateUser {
                 password = newPassword
@@ -382,14 +387,25 @@ class SupabaseAuthService private constructor(private val context: Context) {
 
     /**
      * Re-authenticates the active Supabase user by verifying their password before sensitive actions
-     * like permanent account deletion. Never logs or retains the password.
+     * like changing the password or permanent account deletion. Never logs or retains the password.
      */
     suspend fun reauthenticateWithPassword(password: String): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Backend is not configured."))
-        val user = client.auth.currentUserOrNull()
-            ?: return@withContext Result.failure(IllegalStateException("Sign in again before deleting your account."))
-        val email = user.email
+        if (isGoogleProviderSession()) {
+            return@withContext Result.failure(
+                IllegalStateException("Password verification is unavailable for Google sign-in accounts.")
+            )
+        }
+        var user = client.auth.currentUserOrNull()
+            ?: runCatching { client.auth.retrieveUserForCurrentSession(updateSession = true) }.getOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Sign in again to verify your password."))
+        var email = user.email
+        if (email.isNullOrBlank()) {
+            user = runCatching { client.auth.retrieveUserForCurrentSession(updateSession = true) }.getOrNull()
+                ?: user
+            email = user.email
+        }
         if (email.isNullOrBlank()) {
             return@withContext Result.failure(IllegalStateException("Password verification unavailable for this account."))
         }
@@ -470,6 +486,16 @@ class SupabaseAuthService private constructor(private val context: Context) {
                 "Please confirm your email address before signing in."
             raw.contains("User already registered", ignoreCase = true) ->
                 "An account with this email already exists."
+            raw.contains("same_password", ignoreCase = true) ||
+                raw.contains("different from the old password", ignoreCase = true) ->
+                "New password must be different from your current password."
+            raw.contains("weak_password", ignoreCase = true) ||
+                raw.contains("should be at least", ignoreCase = true) ->
+                "Password must be at least ${AuthConstants.MIN_SIGNUP_PASSWORD_LENGTH} characters."
+            raw.contains("Auth session missing", ignoreCase = true) ||
+                raw.contains("session_not_found", ignoreCase = true) ||
+                raw.contains("JWT expired", ignoreCase = true) ->
+                "Your session expired. Sign in again to continue."
             raw.contains("rate limit", ignoreCase = true) || raw.contains("over_email_send_rate_limit", ignoreCase = true) -> {
                 return RateLimitAuthException(60L, "Too many attempts right now. Please wait 60s and try again.")
             }

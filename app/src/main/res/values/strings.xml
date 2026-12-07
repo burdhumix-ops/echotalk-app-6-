@@ -26,4 +26,14 @@
     <string name="safety_vault_needs_second_reviewer">Needs a second reviewer</string>
     <string name="safety_vault_media_removed">[Media removed by Safety Review]</string>
     <string name="safety_vault_account_unavailable">This account is unavailable. Contact support.</string>
+    <string name="action_change_password">Change Account Password</string>
+    <string name="change_password_title">Change Password</string>
+    <string name="change_password_subtitle">Verify your current password before setting a new one (at least 8 characters).</string>
+    <string name="change_password_current_label">Current Password</string>
+    <string name="change_password_new_label">New Password</string>
+    <string name="change_password_confirm_label">Confirm New Password</string>
+    <string name="change_password_submit">Update Password</string>
+    <string name="change_password_success">Password updated successfully.</string>
+    <string name="change_password_google_notice">Your account uses Google Sign-In. Manage your password in your Google Account.</string>
+    <string name="cd_toggle_password_visibility">Toggle password visibility</string>
 </resources>

@@ -241,25 +241,29 @@ class SafetyVaultTest {
     fun vaultDecisionConfirmDialog_requiresNonEmptyNote() {
         var submittedNote: String? = null
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            EchoTalkTheme {
-                VaultDecisionConfirmDialog(
-                    action = VaultPendingAction.WARNING,
-                    initialReasonCode = "harassment",
-                    isSubmitting = false,
-                    errorMessage = null,
-                    onDismiss = {},
-                    onConfirm = { _, note -> submittedNote = note }
-                )
+        try {
+            composeRule.setContent {
+                EchoTalkTheme {
+                    VaultDecisionConfirmDialog(
+                        action = VaultPendingAction.WARNING,
+                        initialReasonCode = "harassment",
+                        isSubmitting = false,
+                        errorMessage = null,
+                        onDismiss = {},
+                        onConfirm = { _, note -> submittedNote = note }
+                    )
+                }
             }
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("vault_decision_confirm_button").assertIsNotEnabled()
+            composeRule.onNodeWithTag("vault_decision_note_input").performTextInput("Confirmed harassment in thread")
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("vault_decision_confirm_button").assertIsEnabled().performClick()
+            composeRule.mainClock.advanceTimeByFrame()
+            assertEquals("Confirmed harassment in thread", submittedNote)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("vault_decision_confirm_button").assertIsNotEnabled()
-        composeRule.onNodeWithTag("vault_decision_note_input").performTextInput("Confirmed harassment in thread")
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("vault_decision_confirm_button").assertIsEnabled().performClick()
-        composeRule.mainClock.advanceTimeByFrame()
-        assertEquals("Confirmed harassment in thread", submittedNote)
     }
 
     @Test

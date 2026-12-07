@@ -59,7 +59,6 @@ import co.znxdnd.echotalk.ui.theme.ThemeManager
 import co.znxdnd.echotalk.ui.theme.auroraGlassBorder
 import co.znxdnd.echotalk.ui.theme.auroraGlassColor
 import co.znxdnd.echotalk.ui.theme.echoAdaptiveSurfaceColor
-import co.znxdnd.echotalk.utils.getCountryFlag
 import co.znxdnd.echotalk.utils.getGenderIcon
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -94,6 +93,8 @@ fun FullBleedProfileDialog(
     val viewerRepo = remember { EchoTalkRepository.getInstance() }
     val isRoleGatewayUnlocked by viewerRepo.isRoleGatewayUnlocked.collectAsState()
     val viewerUser by viewerRepo.currentUser.collectAsState()
+    val viewerSettings by viewerRepo.settings.collectAsState()
+    val isPartnerBlocked = viewerSettings.blockedUsers.contains(user.id)
     val showRoleChip = isRoleGatewayUnlocked && (viewerUser.role == "owner" || viewerUser.role == "admin")
 
     // Audio Preview playback simulation
@@ -114,6 +115,7 @@ fun FullBleedProfileDialog(
     var showChessChallengeDialog by remember { mutableStateOf(false) }
     var isSendingChessChallenge by remember { mutableStateOf(false) }
     var showReportProfileDialog by remember { mutableStateOf(false) }
+    var showBlockProfileDialog by remember { mutableStateOf(false) }
     val profileScope = rememberCoroutineScope()
 
     // Multi-photo list (at least 1, up to 6)
@@ -241,7 +243,7 @@ fun FullBleedProfileDialog(
                                 }
                             }
 
-                            // IP-Verified Status Pill
+                            // Presence & Declared Country Pill
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = Color(0x66000000)
@@ -251,7 +253,10 @@ fun FullBleedProfileDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(text = getCountryFlag(user.countryCode), fontSize = 13.sp)
+                                    val declaredHeaderFlag = visibleCountryFlag(user)
+                                    if (declaredHeaderFlag.isNotBlank()) {
+                                        Text(text = declaredHeaderFlag, fontSize = 13.sp)
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .size(8.dp)
@@ -550,6 +555,37 @@ fun FullBleedProfileDialog(
                                     )
                                 }
                             }
+
+                            Surface(
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable { showBlockProfileDialog = true }
+                                    .testTag("profile_block_button"),
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (isPartnerBlocked) Color(0x2610B981) else Color(0x1FFFFFFF)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Block,
+                                        contentDescription = if (isPartnerBlocked) "Unblock ${user.name}" else "Block ${user.name}",
+                                        tint = if (isPartnerBlocked) Color(0xFF10B981) else Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = if (isPartnerBlocked) "Unblock" else "Block",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPartnerBlocked) Color(0xFF10B981) else Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -606,7 +642,7 @@ fun FullBleedProfileDialog(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Name, Age & Handle
+                        // Name, Age (only when declared) & Handle
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -616,36 +652,43 @@ fun FullBleedProfileDialog(
                                     text = user.name,
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Black,
-                                    color = if (isAuroraPulse) Color.White else Color.White
+                                    color = Color.White
                                 )
-                                Text(
-                                    text = "${user.age}",
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White.copy(alpha = 0.85f)
-                                )
-                                if (user.isVerified) {
-                                    BlueTickBadge(size = 18.dp)
-                                } else if (user.ipVerified) {
-                                    Icon(
-                                        imageVector = Icons.Default.Verified,
-                                        contentDescription = "Verified IP",
-                                        tint = Color(0xFF60A5FA),
-                                        modifier = Modifier.size(18.dp)
+                                val ageDisplay = visibleAgeText(user)
+                                if (ageDisplay != null) {
+                                    Text(
+                                        text = ageDisplay,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White.copy(alpha = 0.85f)
                                     )
                                 }
+                                if (user.isVerified) {
+                                    BlueTickBadge(size = 18.dp)
+                                }
+                            }
+                            val declaredCountry = visibleCountryName(user)
+                            val declaredFlag = visibleCountryFlag(user)
+                            val handleSubtitle = if (declaredCountry != null) {
+                                val countryPart = listOf(declaredFlag, declaredCountry)
+                                    .filter { it.isNotBlank() }
+                                    .joinToString(" ")
+                                "${user.handle} • $countryPart"
+                            } else {
+                                user.handle
                             }
                             Text(
-                                text = "${user.handle} • ${user.country} ${getCountryFlag(user.countryCode)}",
+                                text = handleSubtitle,
                                 fontSize = 12.sp,
                                 color = if (isAuroraPulse) Color.White.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.6f)
                             )
                         }
 
-                        // Chips Row: Gender, Country, Role
-                        Row(
+                        // Chips Row: Gender, Role (if unlocked), Trust Badges (Country verified, New)
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             // Gender Chip
                             Surface(
@@ -678,19 +721,7 @@ fun FullBleedProfileDialog(
                                 }
                             }
 
-                            // IP Verified Chip
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = echoAdaptiveSurfaceColor(AuroraGlassTint.CYAN, Color(0x1A10B981))
-                            ) {
-                                Text(
-                                    text = "IP-Verified \uD83D\uDD12",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (isAuroraPulse) Color(0xFF047857) else Color(0xFF10B981),
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
+                            TrustBadgesChipRow(user = user)
                         }
 
                         // 5-Second Audio Preview Card
@@ -1049,6 +1080,57 @@ fun FullBleedProfileDialog(
                         OutlinedButton(
                             onClick = { showReportProfileDialog = false },
                             enabled = !isSubmittingReport,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            if (showBlockProfileDialog) {
+                AlertDialog(
+                    onDismissRequest = { showBlockProfileDialog = false },
+                    title = {
+                        Text(
+                            text = if (isPartnerBlocked) "Unblock ${user.name}?" else "Block ${user.name}?",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = if (isPartnerBlocked) {
+                                "They will be able to message and call you again."
+                            } else {
+                                "They won't be able to send you messages or calls."
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (isPartnerBlocked) {
+                                    viewerRepo.unblockUser(user.id)
+                                    Toast.makeText(context, "${user.name} unblocked.", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewerRepo.blockUser(user.id)
+                                    Toast.makeText(context, "${user.name} blocked.", Toast.LENGTH_SHORT).show()
+                                }
+                                showBlockProfileDialog = false
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("profile_block_confirm_button")
+                        ) {
+                            Text(if (isPartnerBlocked) "Unblock" else "Block")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { showBlockProfileDialog = false },
                             modifier = Modifier.heightIn(min = 48.dp)
                         ) {
                             Text("Cancel")

@@ -20,6 +20,8 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -164,7 +166,15 @@ class MainActivity : ComponentActivity() {
             }
 
             val personalizationConfig by personalizationManager.config.collectAsState()
-            var currentTab by remember {
+            val navTabSaver = remember {
+                Saver<NavTab, String>(
+                    save = { it.name },
+                    restore = { savedName ->
+                        NavTab.entries.find { it.name == savedName } ?: NavTab.DISCOVER
+                    }
+                )
+            }
+            var currentTab by rememberSaveable(stateSaver = navTabSaver) {
                 mutableStateOf(
                     if (personalizationConfig.personalizationEnabled) {
                         NavTab.entries.find { it.id == personalizationConfig.lastSelectedTabId } ?: NavTab.DISCOVER
@@ -173,23 +183,23 @@ class MainActivity : ComponentActivity() {
                     }
                 )
             }
-            var showSettingsDialog by remember { mutableStateOf(false) }
-            var showSoundscapeDialog by remember { mutableStateOf(false) }
-            var showVaultDialog by remember { mutableStateOf(false) }
-            var showSafetyVaultScreen by remember { mutableStateOf(false) }
-            var activeSafetyCaseId by remember { mutableStateOf<String?>(null) }
+            var showSettingsDialog by rememberSaveable { mutableStateOf(false) }
+            var showSoundscapeDialog by rememberSaveable { mutableStateOf(false) }
+            var showVaultDialog by rememberSaveable { mutableStateOf(false) }
+            var showSafetyVaultScreen by rememberSaveable { mutableStateOf(false) }
+            var activeSafetyCaseId by rememberSaveable { mutableStateOf<String?>(null) }
             val safetyVaultViewModel: VaultViewModel = viewModel()
-            var showPasscodeDialog by remember { mutableStateOf(false) }
-            var showEditProfileDialog by remember { mutableStateOf(false) }
-            var showCompanionStudio by remember { mutableStateOf(false) }
+            var showPasscodeDialog by rememberSaveable { mutableStateOf(false) }
+            var showEditProfileDialog by rememberSaveable { mutableStateOf(false) }
+            var showCompanionStudio by rememberSaveable { mutableStateOf(false) }
             var selectedProfileUser by remember { mutableStateOf<User?>(null) }
             val companionController = remember { LivingCompanionController.getInstance(this@MainActivity) }
             val companionUiState by companionController.uiState.collectAsState()
             val isHydratingRemote by repository.isHydratingRemote.collectAsState()
 
             // Challenge launcher state from DMs, Discover, deep link, or push notification to Arcade
-            var challengeGameId by remember { mutableStateOf<String?>(null) }
-            var challengeOpponent by remember { mutableStateOf<String?>(null) }
+            var challengeGameId by rememberSaveable { mutableStateOf<String?>(null) }
+            var challengeOpponent by rememberSaveable { mutableStateOf<String?>(null) }
             val pendingChessNav by remember {
                 co.znxdnd.echotalk.data.remote.ChessOnlineRepository.getInstance().pendingNavigation
             }.collectAsState()
@@ -213,7 +223,7 @@ class MainActivity : ComponentActivity() {
             val tourTabBounds = remember { mutableStateMapOf<NavTab, androidx.compose.ui.geometry.Rect>() }
             val authManager = remember { co.znxdnd.echotalk.auth.FirebaseAuthManager.getInstance(this@MainActivity) }
             val wasReactivatedOnSignIn by authManager.wasReactivatedOnSignIn.collectAsState()
-            var showUserGuideScreen by remember { mutableStateOf(false) }
+            var showUserGuideScreen by rememberSaveable { mutableStateOf(false) }
 
             LaunchedEffect(wasReactivatedOnSignIn) {
                 if (wasReactivatedOnSignIn) {
@@ -263,7 +273,7 @@ class MainActivity : ComponentActivity() {
             val pendingCallPermissions by callController.permissionPromptTrigger.collectAsState()
             val callRemoteTrack by callController.remoteVideoTrack.collectAsState()
             val callLocalTrack by callController.localVideoTrack.collectAsState()
-            var hasRequestedNotifPerm by remember { mutableStateOf(false) }
+            var hasRequestedNotifPerm by rememberSaveable { mutableStateOf(false) }
 
             val notificationPermLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
@@ -663,7 +673,11 @@ class MainActivity : ComponentActivity() {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .statusBarsPadding()
+                                                .windowInsetsPadding(
+                                                    WindowInsets.statusBars
+                                                        .union(WindowInsets.displayCutout)
+                                                        .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                                                )
                                         ) {
                                             if (ownerPreviewSession != null) {
                                                 OwnerPreviewBanner(
@@ -685,12 +699,21 @@ class MainActivity : ComponentActivity() {
                                     }
                                 ) { innerPadding ->
                                     val immersiveTopPad = if (isImmersive) {
-                                        WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+                                        WindowInsets.statusBars
+                                            .union(WindowInsets.displayCutout)
+                                            .asPaddingValues()
+                                            .calculateTopPadding()
                                     } else {
                                         innerPadding.calculateTopPadding()
                                     }
                                     val immersiveBottomPad = if (isImmersive) navBarBottomInset else 0.dp
-                                    Row(modifier = Modifier.fillMaxSize()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .windowInsetsPadding(
+                                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                                            )
+                                    ) {
                                         if (!isImmersive && adaptiveLayout.navigationMode != AdaptiveNavigationMode.BOTTOM_BAR) {
                                             AdaptiveNavigationRail(
                                                 activeTab = currentTab,
@@ -933,7 +956,13 @@ class MainActivity : ComponentActivity() {
                         currentUser.isOfficialOwner ||
                         (isRoleGatewayUnlocked && currentUser.role == "owner"))
                 if (showSafetyVaultScreen && canAccessSafetyVault) {
-                    Surface(modifier = Modifier.fillMaxSize()) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+                            )
+                    ) {
                         val openCaseId = activeSafetyCaseId
                         if (adaptiveLayout.isTwoPaneSplit) {
                             Row(modifier = Modifier.fillMaxSize()) {
@@ -1207,13 +1236,16 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
+        co.znxdnd.echotalk.audio.ChessHaptics.getInstance(this).isAppInForeground = false
+        LivingCompanionController.getInstance(this).onAppBackgrounded()
+        co.znxdnd.echotalk.security.AppLockManager.getInstance(this).onAppBackgrounded()
         if (SupabaseConfig.isConfigured) {
             SupabaseSocialRepository.getInstance().stopGlobalPresence()
         }
         soundscapePlayer.stop()
         co.znxdnd.echotalk.audio.SoundEffectManager.getInstance(this).release()
         co.znxdnd.echotalk.audio.UiSoundManager.getInstance(this).release()
+        super.onDestroy()
     }
 }
 

@@ -94,6 +94,22 @@ Deno.serve(async (req: Request) => {
       auth: { persistSession: false, autoRefreshToken: false },
     });
 
+    const { data: ownerProfile } = await adminClient
+      .from("profiles")
+      .select("role, is_official_owner")
+      .eq("id", uid)
+      .maybeSingle();
+
+    if (ownerProfile?.is_official_owner === true || ownerProfile?.role === "owner") {
+      return jsonResponse(
+        {
+          error: "official_owner_protected",
+          message: "Transfer ownership before deleting the Official Owner account.",
+        },
+        403,
+      );
+    }
+
     // 1. Delete uploaded profile/storage objects under profile-images/{uid}/
     await deleteUserStorageFolder(adminClient, uid).catch(() => null);
 

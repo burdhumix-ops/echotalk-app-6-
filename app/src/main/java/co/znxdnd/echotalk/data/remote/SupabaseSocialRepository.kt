@@ -34,25 +34,31 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import android.util.Base64
 import co.znxdnd.echotalk.auth.AuthConstants
+import co.znxdnd.echotalk.auth.UsernameValidator
 import co.znxdnd.echotalk.ui.screens.vault.ImageIntakeResult
 import co.znxdnd.echotalk.ui.screens.vault.VaultCaseDetail
 import co.znxdnd.echotalk.ui.screens.vault.VaultListResponse
 import co.znxdnd.echotalk.ui.screens.vault.VaultRevealResult
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import co.znxdnd.echotalk.ui.components.countryNameForCode
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -66,6 +72,17 @@ class SupabaseSocialRepository private constructor() {
     companion object {
         private const val TAG = "SupabaseSocialRepo"
 
+        internal val FORBIDDEN_CLIENT_PROFILE_FIELDS = setOf(
+            "is_verified",
+            "verification_status",
+            "role",
+            "likes_count",
+            "country_verification",
+            "country_verified_at",
+            "age_declared",
+            "country_declared"
+        )
+
         @Volatile
         private var instance: SupabaseSocialRepository? = null
 
@@ -73,6 +90,73 @@ class SupabaseSocialRepository private constructor() {
             instance ?: synchronized(this) {
                 instance ?: SupabaseSocialRepository().also { instance = it }
             }
+
+        fun mapIdentitySaveError(throwable: Throwable): String =
+            mapIdentitySaveErrorMessage(throwable.message)
+
+        fun mapIdentitySaveErrorMessage(rawMessage: String?): String {
+            val msg = rawMessage.orEmpty()
+            return when {
+                msg.contains("AGE_CHANGE_LIMIT_REACHED", ignoreCase = true) ->
+                    "You've used your 2 age changes. Contact support to correct it."
+                msg.contains("COUNTRY_CHANGE_LIMIT_REACHED", ignoreCase = true) ->
+                    "You've used your 2 country changes. Contact support to correct it."
+                msg.contains("Age must be between 18 and 120", ignoreCase = true) ->
+                    "You must be 18 or older to use EchoTalks."
+                msg.contains("Country code must be two letters", ignoreCase = true) ->
+                    "Pick a country from the list."
+                msg.isNotBlank() -> msg
+                else -> "Could not save profile changes. Please try again."
+            }
+        }
+
+        internal fun buildProfileSavePayload(
+            uid: String,
+            user: User,
+            settings: EchoSettings? = null,
+            changedAge: Int? = null,
+            changedCountryCode: String? = null
+        ): JsonObject {
+            val cleanUsername = user.handle.removePrefix("@").trim().lowercase()
+                .replace(Regex("[^a-z0-9._]"), "")
+                .take(20)
+                .takeIf { it.length >= 3 }
+            val resolvedPhotos = user.photos.ifEmpty {
+                if (user.avatarUrl.isNotBlank()) listOf(user.avatarUrl) else emptyList()
+            }
+            return buildJsonObject {
+                put("id", uid)
+                if (cleanUsername != null) {
+                    put("username", cleanUsername)
+                }
+                put("display_name", user.name.ifBlank { "EchoTalker" })
+                put("avatar_url", user.avatarUrl)
+                put("banner_url", user.bannerUrl)
+                put("photos", JsonArray(resolvedPhotos.map { JsonPrimitive(it) }))
+                put("bio", user.bio)
+                put("gender", user.gender.ifBlank { "Non-Binary" })
+                put("visibility_public", settings?.profileVisibility ?: true)
+                put("show_online_status", settings?.onlineStatus ?: true)
+                put("ghost_mode", settings?.ghostMode ?: false)
+                put("dm_permissions", SupabaseMappers.dmPermissionsToDb(settings?.dmPermissions))
+                put("is_online", user.online && !(settings?.ghostMode ?: false))
+                put("audio_preview_title", user.audioPreviewTitle)
+                put("profile_completed", user.profileCompleted)
+                put("onboarding_completed", user.onboardingCompleted)
+
+                if (changedAge != null) {
+                    put("age", changedAge)
+                }
+                if (!changedCountryCode.isNullOrBlank()) {
+                    val code = changedCountryCode.trim().uppercase(Locale.US)
+                    put("country_code", code)
+                    val derivedCountryName = countryNameForCode(code)
+                    if (!derivedCountryName.isNullOrBlank()) {
+                        put("country", derivedCountryName)
+                    }
+                }
+            }
+        }
     }
 
     private val ioScope = CoroutineScope(
@@ -174,7 +258,12 @@ class SupabaseSocialRepository private constructor() {
                 val takenByOther = matches.any {
                     it.username?.equals(clean, ignoreCase = true) == true && it.id != currentUserId
                 }
-                Result.success(!takenByOther)
+                val allowedIfReserved = if (UsernameValidator.isReserved(clean)) {
+                    matches.any {
+                        it.id == currentUserId && it.isOfficialOwner && it.role == "owner"
+                    }
+                } else true
+                Result.success(!takenByOther && allowedIfReserved)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Username availability check error: ${e.message}")
@@ -185,41 +274,93 @@ class SupabaseSocialRepository private constructor() {
     suspend fun isUsernameAvailable(username: String, currentUserId: String?): Boolean =
         checkUsernameAvailability(username, currentUserId).getOrDefault(true)
 
+    suspend fun fetchProfileIdentityLimits(): Result<ProfileIdentityLimits?> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        ResilienceGuardian.executeSupabaseCall("fetchProfileIdentityLimits", maxTransientRetries = 1) {
+            val dto = client.postgrest.from("profile_identity_limits")
+                .select {
+                    filter { eq("user_id", uid) }
+                    limit(1)
+                }
+                .decodeSingleOrNull<ProfileIdentityLimitsDto>()
+            if (dto == null) {
+                ProfileIdentityLimits()
+            } else {
+                ProfileIdentityLimits(
+                    ageSetAt = dto.ageSetAt,
+                    ageChangeCount = dto.ageChangeCount,
+                    countrySetAt = dto.countrySetAt,
+                    countryChangeCount = dto.countryChangeCount
+                )
+            }
+        }
+    }
+
     suspend fun upsertProfile(user: User, settings: EchoSettings? = null): Result<Unit> = withContext(Dispatchers.IO) {
         val client = SupabaseClientProvider.getClientOrNull()
             ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
         val uid = currentUid()
             ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
-        val cleanUsername = user.handle.removePrefix("@").trim().lowercase()
-            .replace(Regex("[^a-z0-9._]"), "")
-            .take(20)
-            .takeIf { it.length >= 3 }
-
-        val dto = ProfileUpsertDto(
-            id = uid,
-            username = cleanUsername,
-            displayName = user.name.ifBlank { "EchoTalker" },
-            avatarUrl = user.avatarUrl,
-            bannerUrl = user.bannerUrl,
-            photos = user.photos.ifEmpty { if (user.avatarUrl.isNotBlank()) listOf(user.avatarUrl) else emptyList() },
-            bio = user.bio,
-            country = user.country.ifBlank { "Global" },
-            countryCode = user.countryCode.ifBlank { "GL" },
-            gender = user.gender.ifBlank { "Non-Binary" },
-            age = user.age.coerceIn(18, 120),
-            visibilityPublic = settings?.profileVisibility ?: true,
-            showOnlineStatus = settings?.onlineStatus ?: true,
-            ghostMode = settings?.ghostMode ?: false,
-            dmPermissions = SupabaseMappers.dmPermissionsToDb(settings?.dmPermissions),
-            isOnline = user.online && !(settings?.ghostMode ?: false),
-            audioPreviewTitle = user.audioPreviewTitle,
-            profileCompleted = user.profileCompleted,
-            onboardingCompleted = user.onboardingCompleted
+        val payload = buildProfileSavePayload(
+            uid = uid,
+            user = user,
+            settings = settings,
+            changedAge = null,
+            changedCountryCode = null
         )
         ResilienceGuardian.executeSupabaseCall("upsertProfile") {
-            client.postgrest.from("profiles").upsert(dto)
+            client.postgrest.from("profiles").upsert(payload)
             Unit
         }
+    }
+
+    suspend fun saveProfileEdits(
+        user: User,
+        settings: EchoSettings? = null,
+        changedAge: Int? = null,
+        changedCountryCode: String? = null
+    ): Result<User?> = withContext(Dispatchers.IO) {
+        if (changedAge != null && changedAge !in 18..120) {
+            return@withContext Result.failure(
+                IllegalArgumentException(mapIdentitySaveErrorMessage("Age must be between 18 and 120"))
+            )
+        }
+        val normalizedCountryCode = changedCountryCode?.trim()?.uppercase(Locale.US)
+        if (normalizedCountryCode != null &&
+            (normalizedCountryCode.length != 2 || countryNameForCode(normalizedCountryCode) == null)
+        ) {
+            return@withContext Result.failure(
+                IllegalArgumentException(mapIdentitySaveErrorMessage("Country code must be two letters"))
+            )
+        }
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(IllegalStateException("Supabase not configured"))
+        val uid = currentUid()
+            ?: return@withContext Result.failure(IllegalStateException("Not authenticated"))
+        val payload = buildProfileSavePayload(
+            uid = uid,
+            user = user,
+            settings = settings,
+            changedAge = changedAge,
+            changedCountryCode = normalizedCountryCode
+        )
+        val rawResult = ResilienceGuardian.executeSupabaseCall("saveProfileEdits", maxTransientRetries = 0) {
+            val savedDto = client.postgrest.from("profiles")
+                .upsert(payload) {
+                    select()
+                }
+                .decodeSingleOrNull<ProfileDto>()
+            savedDto?.toDomain(isFriend = true, friendStatus = "accepted")
+        }
+        rawResult.fold(
+            onSuccess = { Result.success(it) },
+            onFailure = { err ->
+                Result.failure(IllegalStateException(mapIdentitySaveError(err), err))
+            }
+        )
     }
 
     suspend fun fetchDiscoverCrew(): Result<List<User>> = withContext(Dispatchers.IO) {
@@ -279,7 +420,7 @@ class SupabaseSocialRepository private constructor() {
                     isLiked = likedIds.contains(dto.id)
                 )
             }
-            _profilePresenceSnapshots.value = _profilePresenceSnapshots.value + snapshotMap
+            _profilePresenceSnapshots.update { it + snapshotMap }
             mapped
         }
     }
@@ -661,7 +802,7 @@ class SupabaseSocialRepository private constructor() {
                                 ghostMode = dto.ghostMode,
                                 lastSeenAtMillis = if (privacyAllowed) SupabaseMappers.parseIsoMillis(dto.lastSeenAt) else null
                             )
-                            _profilePresenceSnapshots.value = _profilePresenceSnapshots.value + (dto.id to snapshot)
+                            _profilePresenceSnapshots.update { it + (dto.id to snapshot) }
                         }
                     }
                 }

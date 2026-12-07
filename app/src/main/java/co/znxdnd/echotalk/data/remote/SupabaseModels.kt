@@ -33,10 +33,14 @@ data class ProfileDto(
     @SerialName("banner_url") val bannerUrl: String = "",
     val photos: List<String> = emptyList(),
     val bio: String = "",
-    val country: String = "Global",
-    @SerialName("country_code") val countryCode: String = "GL",
+    val country: String? = null,
+    @SerialName("country_code") val countryCode: String? = null,
     val gender: String = "Non-Binary",
-    val age: Int = 24,
+    val age: Int? = null,
+    @SerialName("age_declared") val ageDeclared: Boolean = false,
+    @SerialName("country_declared") val countryDeclared: Boolean = false,
+    @SerialName("country_verification") val countryVerification: String = "none",
+    @SerialName("country_verified_at") val countryVerifiedAt: String? = null,
     @SerialName("visibility_public") val visibilityPublic: Boolean = true,
     @SerialName("show_online_status") val showOnlineStatus: Boolean = true,
     @SerialName("ghost_mode") val ghostMode: Boolean = false,
@@ -57,6 +61,27 @@ data class ProfileDto(
 )
 
 @Serializable
+data class ProfileIdentityLimitsDto(
+    @SerialName("user_id") val userId: String? = null,
+    @SerialName("age_set_at") val ageSetAt: String? = null,
+    @SerialName("age_change_count") val ageChangeCount: Int = 0,
+    @SerialName("country_set_at") val countrySetAt: String? = null,
+    @SerialName("country_change_count") val countryChangeCount: Int = 0
+)
+
+data class ProfileIdentityLimits(
+    val ageSetAt: String? = null,
+    val ageChangeCount: Int = 0,
+    val countrySetAt: String? = null,
+    val countryChangeCount: Int = 0
+) {
+    val isAgeSet: Boolean get() = !ageSetAt.isNullOrBlank()
+    val remainingAgeChanges: Int get() = (2 - ageChangeCount).coerceIn(0, 2)
+    val isCountrySet: Boolean get() = !countrySetAt.isNullOrBlank()
+    val remainingCountryChanges: Int get() = (2 - countryChangeCount).coerceIn(0, 2)
+}
+
+@Serializable
 data class ProfileUpsertDto(
     val id: String,
     val username: String? = null,
@@ -65,10 +90,7 @@ data class ProfileUpsertDto(
     @SerialName("banner_url") val bannerUrl: String,
     val photos: List<String>,
     val bio: String,
-    val country: String,
-    @SerialName("country_code") val countryCode: String,
     val gender: String,
-    val age: Int,
     @SerialName("visibility_public") val visibilityPublic: Boolean = true,
     @SerialName("show_online_status") val showOnlineStatus: Boolean = true,
     @SerialName("ghost_mode") val ghostMode: Boolean = false,
@@ -477,19 +499,29 @@ object SupabaseMappers {
         friendStatus: String = if (isFriend) "accepted" else "none",
         isLiked: Boolean = false
     ): User {
+        val fallbackHandleSlug = displayName.lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9_]"), "")
+            .take(12)
+            .let { slug ->
+                when {
+                    slug.isBlank() -> "user_${id.take(6)}"
+                    slug == "zavier" && !(isOfficialOwner && role == "owner") -> "user_${id.take(6)}"
+                    else -> slug
+                }
+            }
         val cleanHandle = username?.takeIf { it.isNotBlank() }?.let {
             if (it.startsWith("@")) it else "@$it"
-        } ?: "@${displayName.lowercase(Locale.US).replace(Regex("[^a-z0-9_]"), "").take(12).ifBlank { id.take(8) }}"
+        } ?: "@$fallbackHandleSlug"
         val visibleOnline = isOnline && showOnlineStatus && !ghostMode
         val visibleLastSeen = if (showOnlineStatus && !ghostMode) parseIsoMillis(lastSeenAt) else null
         return User(
             id = id,
             name = displayName.ifBlank { "EchoTalker" },
             handle = cleanHandle,
-            country = country.ifBlank { "Global" },
-            countryCode = countryCode.ifBlank { "GL" },
+            country = country?.takeIf { it.isNotBlank() } ?: "Global",
+            countryCode = countryCode?.takeIf { it.isNotBlank() } ?: "GL",
             gender = gender.ifBlank { "Non-Binary" },
-            age = age.coerceIn(18, 120),
+            age = (age ?: 24).coerceIn(18, 120),
             online = visibleOnline,
             isFriend = isFriend,
             reqCount = 0,
@@ -502,10 +534,13 @@ object SupabaseMappers {
             friendStatus = friendStatus,
             bannerUrl = bannerUrl,
             audioPreviewTitle = audioPreviewTitle,
-            ipVerified = true,
             isVerified = isVerified,
             isOfficialOwner = isOfficialOwner,
             verificationStatus = verificationStatus,
+            ageDeclared = ageDeclared,
+            countryDeclared = countryDeclared,
+            countryVerification = countryVerification.ifBlank { "none" },
+            createdAt = parseIsoMillis(createdAt),
             onboardingCompleted = onboardingCompleted,
             profileCompleted = profileCompleted,
             lastSeenAtMillis = visibleLastSeen,

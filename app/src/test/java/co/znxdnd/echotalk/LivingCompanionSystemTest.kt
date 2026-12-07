@@ -2,6 +2,9 @@ package co.znxdnd.echotalk
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -263,15 +266,18 @@ class LivingCompanionSystemTest {
         controller.setDisplayMode(CharacterDisplayMode.STANDARD)
         controller.requestState(CharacterState.DANCING, FacialExpression.EXCITED)
 
+        var isCanvasActive by mutableStateOf(true)
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
                 EchoTalkTheme {
                     Box(modifier = Modifier.size(160.dp)) {
-                        LivingCharacterCanvas(
-                            controller = controller,
-                            isPaused = false
-                        )
+                        if (isCanvasActive) {
+                            LivingCharacterCanvas(
+                                controller = controller,
+                                isPaused = false
+                            )
+                        }
                     }
                 }
             }
@@ -279,6 +285,8 @@ class LivingCompanionSystemTest {
             composeRule.onNodeWithTag("living_companion_canvas").assertExists()
             assertEquals(CharacterState.DANCING, controller.uiState.value.currentState)
         } finally {
+            isCanvasActive = false
+            composeRule.mainClock.advanceTimeByFrame()
             composeRule.mainClock.autoAdvance = true
         }
     }

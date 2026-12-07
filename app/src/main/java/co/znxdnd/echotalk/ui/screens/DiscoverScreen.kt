@@ -62,15 +62,20 @@ import co.znxdnd.echotalk.data.experience.RecommendationCandidate
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import androidx.compose.runtime.saveable.rememberSaveable
 import co.znxdnd.echotalk.ui.components.BlueTickBadge
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.ui.components.EchoAnimations
+import co.znxdnd.echotalk.ui.components.EditProfileDialog
 import co.znxdnd.echotalk.ui.components.LocalFloatingBottomBarClearance
 import co.znxdnd.echotalk.ui.components.NavTab
+import co.znxdnd.echotalk.ui.components.TrustBadgesChipRow
 import co.znxdnd.echotalk.ui.components.viewportFadeIn
+import co.znxdnd.echotalk.ui.components.visibleAgeText
+import co.znxdnd.echotalk.ui.components.visibleCountryFlag
+import co.znxdnd.echotalk.ui.components.visibleCountryName
 import co.znxdnd.echotalk.ui.layout.rememberAdaptiveLayoutState
 import co.znxdnd.echotalk.utils.ConversationSearchEngine
-import co.znxdnd.echotalk.utils.getCountryFlag
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -114,6 +119,8 @@ fun DiscoverScreen(
     }
     var showAgeFilterMenu by remember { mutableStateOf(false) }
     var showTopicsDrawer by remember { mutableStateOf(false) }
+    var showEditProfileDialog by remember { mutableStateOf(false) }
+    var profileReminderDismissed by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(selectedGender, selectedCountry, minAge, maxAge) {
         personalizationManager.setLastDiscoverFilters(selectedGender, selectedCountry, minAge, maxAge)
@@ -127,9 +134,13 @@ fun DiscoverScreen(
         }
     }
 
-    // Distinct countries for filter
+    // Distinct declared countries for filter
     val availableCountries = remember(users) {
-        listOf("All") + users.map { it.country }.distinct().sorted()
+        listOf("All") + users
+            .filter { it.countryDeclared }
+            .mapNotNull { visibleCountryName(it) }
+            .distinct()
+            .sorted()
     }
 
     // Privacy-safe Crew discovery with interest bridges & balanced variety (online always before offline)
@@ -145,10 +156,17 @@ fun DiscoverScreen(
         personalizationConfig,
         cooldowns
     ) {
+        val ageFilterAtDefault = minAge == 18f && maxAge == 35f
         val matching = users.filter { user ->
-            (selectedGender == "All" || user.gender.equals(selectedGender, ignoreCase = true)) &&
-                (user.age in minAge.toInt()..maxAge.toInt()) &&
-                (selectedCountry == "All" || user.country.equals(selectedCountry, ignoreCase = true))
+            val genderOk = selectedGender == "All" || user.gender.equals(selectedGender, ignoreCase = true)
+            val ageOk = if (user.ageDeclared) {
+                user.age in minAge.toInt()..maxAge.toInt()
+            } else {
+                ageFilterAtDefault
+            }
+            val countryOk = selectedCountry == "All" ||
+                (user.countryDeclared && visibleCountryName(user).equals(selectedCountry, ignoreCase = true))
+            genderOk && ageOk && countryOk
         }
         val discovered = PeopleDiscoveryEngine.discoverCrew(
             candidates = matching,
@@ -698,7 +716,7 @@ fun DiscoverScreen(
                     }
                 }
 
-                // Country Chips Row with Locked IP Verified Flags
+                // Declared Country Chips Row
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 16.dp),
@@ -707,7 +725,13 @@ fun DiscoverScreen(
                 ) {
                     items(availableCountries) { country ->
                         val isSelected = selectedCountry == country
-                        val flag = if (country == "All") "\uD83C\uDF10" else getCountryFlag(users.find { it.country == country }?.countryCode.orEmpty())
+                        val flag = if (country == "All") {
+                            "\uD83C\uDF10"
+                        } else {
+                            users.firstOrNull {
+                                it.countryDeclared && visibleCountryName(it).equals(country, ignoreCase = true)
+                            }?.let { visibleCountryFlag(it) }.orEmpty()
+                        }
                         Surface(
                             modifier = Modifier
                                 .heightIn(min = 36.dp)
@@ -725,7 +749,9 @@ fun DiscoverScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Text(text = flag, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                if (flag.isNotBlank()) {
+                                    Text(text = flag, fontSize = 13.sp, maxLines = 1, softWrap = false)
+                                }
                                 Text(
                                     text = country,
                                     fontSize = 12.sp,
@@ -739,6 +765,54 @@ fun DiscoverScreen(
                     }
                 }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f), thickness = 0.5.dp)
+        }
+
+        val showIdentityPrompt = !profileReminderDismissed &&
+            currentUser.id.isNotBlank() &&
+            (!currentUser.ageDeclared || !currentUser.countryDeclared)
+        AnimatedVisibility(visible = showIdentityPrompt) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { showEditProfileDialog = true }
+                    .testTag("discover_complete_identity_card"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Set your age and country to complete your profile.",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    IconButton(
+                        onClick = { profileReminderDismissed = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("discover_complete_identity_dismiss")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss profile reminder",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
         }
 
         val floatingBottomClearance = LocalFloatingBottomBarClearance.current
@@ -802,6 +876,14 @@ fun DiscoverScreen(
                 }
             }
         }
+    }
+
+    if (showEditProfileDialog) {
+        EditProfileDialog(
+            currentUser = currentUser,
+            repository = repository,
+            onDismiss = { showEditProfileDialog = false }
+        )
     }
 
     val targetUser = challengeTargetUser
@@ -868,7 +950,7 @@ fun DiscoverScreen(
 
 /**
  * High-production, borderless glassmorphic Discover profile card (3:4 aspect ratio).
- * Smooth scale down on press, full-bleed media, locked IP Verified badge, and instant interaction triggers.
+ * Smooth scale down on press, full-bleed media, real trust badges, and instant interaction triggers.
  */
 @Composable
 fun DiscoverProfileCard(
@@ -1001,7 +1083,8 @@ fun DiscoverProfileCard(
                 )
         )
 
-        // Top Right: Locked IP-Verified Flag with active status dot in soft glass pill
+        // Top Right: Declared country flag (only when countryDeclared) + online dot in soft glass pill
+        val cardFlag = visibleCountryFlag(user)
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1014,7 +1097,9 @@ fun DiscoverProfileCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Text(text = getCountryFlag(user.countryCode), fontSize = 12.sp)
+                if (cardFlag.isNotBlank()) {
+                    Text(text = cardFlag, fontSize = 12.sp)
+                }
                 Box(
                     modifier = Modifier
                         .size(6.dp)
@@ -1043,7 +1128,7 @@ fun DiscoverProfileCard(
             }
         }
 
-        // Bottom Content Stack: Name, Age, and Instant Interaction Triggers
+        // Bottom Content Stack: Name, Declared Age, Trust Badges, and Instant Interaction Triggers
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -1051,13 +1136,14 @@ fun DiscoverProfileCard(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Name & Age with verified check
+            // Name & Declared Age with Blue Tick
+            val ageText = visibleAgeText(user)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "${user.name}, ${user.age}",
+                    text = if (ageText != null) "${user.name}, $ageText" else user.name,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color.White,
@@ -1067,23 +1153,22 @@ fun DiscoverProfileCard(
                 )
                 if (user.isVerified) {
                     BlueTickBadge(size = 14.dp)
-                } else if (user.ipVerified) {
-                    Icon(
-                        imageVector = Icons.Default.Verified,
-                        contentDescription = "Verified IP",
-                        tint = Color(0xFF60A5FA),
-                        modifier = Modifier.size(14.dp)
-                    )
                 }
             }
 
-            // Subtitle handle & country
+            // Subtitle handle & declared country
+            val declaredCountry = visibleCountryName(user)
             Text(
-                text = "${user.handle} • ${user.country}",
+                text = if (declaredCountry != null) "${user.handle} • $declaredCountry" else user.handle,
                 fontSize = 10.sp,
                 color = Color.White.copy(alpha = 0.8f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
+            )
+
+            TrustBadgesChipRow(
+                user = user,
+                compact = true
             )
 
             if (!subtleHint.isNullOrBlank()) {

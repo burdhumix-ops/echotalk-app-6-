@@ -12,6 +12,7 @@ import co.znxdnd.echotalk.data.remote.SupabaseAuthService
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.ui.components.countryNameForCode
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -21,9 +22,44 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
+
+enum class OnboardingFlowStep(
+    val stepIndex: Int,
+    val title: String,
+    val mappedManagerStep: OnboardingStep
+) {
+    WELCOME(0, "Welcome to EchoTalks", OnboardingStep.WELCOME),
+    USERNAME(1, "Choose Username", OnboardingStep.USERNAME),
+    PROFILE_PICTURE(2, "Profile Picture", OnboardingStep.PROFILE_PICTURE),
+    BASIC_PROFILE(3, "Personal Details", OnboardingStep.BASIC_PROFILE),
+    AGE(4, "Your Age", OnboardingStep.BASIC_PROFILE),
+    COUNTRY(5, "Your Country", OnboardingStep.BASIC_PROFILE),
+    PRIVACY_DISCOVERABILITY(6, "Privacy & Discovery", OnboardingStep.PRIVACY_DISCOVERABILITY),
+    INTRO_DISCOVER_DMS(7, "Explore EchoTalks", OnboardingStep.INTRO_DISCOVER_DMS),
+    COMPLETED(8, "All Set!", OnboardingStep.COMPLETED);
+
+    companion object {
+        fun fromIndex(index: Int): OnboardingFlowStep {
+            return entries.find { it.stepIndex == index } ?: WELCOME
+        }
+
+        fun fromManagerStep(step: OnboardingStep): OnboardingFlowStep {
+            return when (step) {
+                OnboardingStep.WELCOME -> WELCOME
+                OnboardingStep.USERNAME -> USERNAME
+                OnboardingStep.PROFILE_PICTURE -> PROFILE_PICTURE
+                OnboardingStep.BASIC_PROFILE -> BASIC_PROFILE
+                OnboardingStep.PRIVACY_DISCOVERABILITY -> PRIVACY_DISCOVERABILITY
+                OnboardingStep.INTRO_DISCOVER_DMS -> INTRO_DISCOVER_DMS
+                OnboardingStep.COMPLETED -> COMPLETED
+            }
+        }
+    }
+}
 
 data class OnboardingUiState(
-    val currentStep: OnboardingStep = OnboardingStep.WELCOME,
+    val currentStep: OnboardingFlowStep = OnboardingFlowStep.WELCOME,
     val userId: String = "",
     val username: String = "",
     val isUsernameValid: Boolean = false,
@@ -33,14 +69,19 @@ data class OnboardingUiState(
     val displayName: String = "",
     val avatarUrl: String = "https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150",
     val bio: String = "",
-    val age: Int = 24,
+    val age: Int? = null,
+    val isUnder18Selected: Boolean = false,
+    val ageError: String? = null,
     val gender: String = "Non-Binary",
-    val country: String = "Global",
+    val country: String = "",
+    val countryCode: String = "",
+    val countrySearchQuery: String = "",
     val ghostMode: Boolean = false,
     val profileVisibility: Boolean = true,
     val onlineStatusVisible: Boolean = true,
     val readReceipts: Boolean = true,
     val isSaving: Boolean = false,
+    val saveError: String? = null,
     val completionCelebration: Boolean = false
 )
 
@@ -60,7 +101,7 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
             } catch (_: Throwable) {
                 "user_default"
             }
-        val currentStep = onboardingManager.currentStep.value
+        val currentStep = OnboardingFlowStep.fromManagerStep(onboardingManager.currentStep.value)
         val existingUser = repository.currentUser.value
         val seededHandle = UsernameValidator.normalize(existingUser.handle)
             .takeIf { UsernameValidator.isValid(it) }
@@ -69,6 +110,12 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
             ?: _uiState.value.avatarUrl
         val seededName = existingUser.name.takeIf { it.isNotBlank() && it != "EchoTalker" }
             .orEmpty()
+        val seededAge = existingUser.age.takeIf { existingUser.ageDeclared && it in 18..99 }
+        val seededCode = existingUser.countryCode.uppercase(Locale.US)
+            .takeIf { existingUser.countryDeclared && countryNameForCode(it) != null }
+            .orEmpty()
+        val seededCountry = countryNameForCode(seededCode).orEmpty()
+
         _uiState.value = _uiState.value.copy(
             userId = uid,
             currentStep = currentStep,
@@ -76,30 +123,66 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
             isUsernameValid = UsernameValidator.isValid(seededHandle),
             isUsernameAvailable = if (seededHandle.isNotBlank()) true else null,
             displayName = seededName,
-            avatarUrl = seededAvatar
+            avatarUrl = seededAvatar,
+            age = seededAge,
+            countryCode = seededCode,
+            country = seededCountry
         )
     }
 
-    fun setStep(step: OnboardingStep) {
-        _uiState.value = _uiState.value.copy(currentStep = step)
-        onboardingManager.saveProgress(_uiState.value.userId, step)
+    fun setStep(step: OnboardingFlowStep) {
+        _uiState.value = _uiState.value.copy(currentStep = step, saveError = null)
+        onboardingManager.saveProgress(_uiState.value.userId, step.mappedManagerStep)
+    }
+
+    fun canContinueCurrentStep(): Boolean {
+        val state = _uiState.value
+        return when (state.currentStep) {
+            OnboardingFlowStep.AGE -> !state.isUnder18Selected && state.age != null && state.age in 18..99
+            OnboardingFlowStep.COUNTRY -> state.countryCode.length == 2 && countryNameForCode(state.countryCode) != null
+            else -> true
+        }
     }
 
     fun nextStep() {
-        val current = _uiState.value.currentStep
-        val nextIndex = current.stepIndex + 1
-        if (nextIndex < OnboardingStep.entries.size) {
-            setStep(OnboardingStep.fromIndex(nextIndex))
+        val state = _uiState.value
+        if (state.currentStep == OnboardingFlowStep.AGE) {
+            if (state.isUnder18Selected || (state.age != null && state.age < 18)) {
+                _uiState.value = state.copy(
+                    isUnder18Selected = true,
+                    ageError = "EchoTalks is for adults 18 and over."
+                )
+                return
+            }
+            if (state.age == null || state.age !in 18..99) {
+                return
+            }
+        }
+        if (state.currentStep == OnboardingFlowStep.COUNTRY) {
+            if (state.countryCode.length != 2 || countryNameForCode(state.countryCode) == null) {
+                return
+            }
+        }
+        val nextIndex = state.currentStep.stepIndex + 1
+        if (nextIndex < OnboardingFlowStep.entries.size) {
+            setStep(OnboardingFlowStep.fromIndex(nextIndex))
         } else {
             finishOnboarding()
         }
     }
 
     fun prevStep() {
-        val current = _uiState.value.currentStep
-        val prevIndex = current.stepIndex - 1
+        val state = _uiState.value
+        val prevIndex = state.currentStep.stepIndex - 1
         if (prevIndex >= 0) {
-            setStep(OnboardingStep.fromIndex(prevIndex))
+            if (state.currentStep == OnboardingFlowStep.AGE && state.isUnder18Selected) {
+                _uiState.value = state.copy(
+                    isUnder18Selected = false,
+                    age = null,
+                    ageError = null
+                )
+            }
+            setStep(OnboardingFlowStep.fromIndex(prevIndex))
         }
     }
 
@@ -173,16 +256,49 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun selectUnder18() {
+        selectAge(17)
+    }
+
+    fun selectAge(age: Int) {
+        if (age < 18) {
+            _uiState.value = _uiState.value.copy(
+                age = age,
+                isUnder18Selected = true,
+                ageError = "EchoTalks is for adults 18 and over.",
+                saveError = null
+            )
+        } else {
+            val validAge = age.coerceIn(18, 99)
+            _uiState.value = _uiState.value.copy(
+                age = validAge,
+                isUnder18Selected = false,
+                ageError = null,
+                saveError = null
+            )
+        }
+    }
+
     fun updateAge(age: Int) {
-        _uiState.value = _uiState.value.copy(age = age.coerceIn(18, 99))
+        selectAge(age)
     }
 
     fun updateGender(gender: String) {
         _uiState.value = _uiState.value.copy(gender = gender)
     }
 
-    fun updateCountry(country: String) {
-        _uiState.value = _uiState.value.copy(country = country)
+    fun updateCountrySearchQuery(query: String) {
+        _uiState.value = _uiState.value.copy(countrySearchQuery = query)
+    }
+
+    fun selectCountry(code: String) {
+        val normalizedCode = code.trim().uppercase(Locale.US)
+        val derivedName = countryNameForCode(normalizedCode) ?: return
+        _uiState.value = _uiState.value.copy(
+            countryCode = normalizedCode,
+            country = derivedName,
+            saveError = null
+        )
     }
 
     fun updateGhostMode(enabled: Boolean) {
@@ -204,17 +320,74 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
     fun finishOnboarding(onComplete: (() -> Unit)? = null) {
         val state = _uiState.value
         if (state.isSaving) return // Guard against repeated presses
+        if (state.isUnder18Selected || (state.age != null && state.age < 18)) {
+            _uiState.value = state.copy(
+                isUnder18Selected = true,
+                ageError = "EchoTalks is for adults 18 and over."
+            )
+            return
+        }
+
+        val validAgeToSave = state.age?.takeIf { it in 18..99 }
+        val validCountryCodeToSave = state.countryCode.trim().uppercase(Locale.US)
+            .takeIf { it.length == 2 && countryNameForCode(it) != null }
+        val derivedCountryName = validCountryCodeToSave?.let { countryNameForCode(it) }
+
         viewModelScope.launch {
-            _uiState.value = state.copy(isSaving = true)
+            _uiState.value = state.copy(isSaving = true, saveError = null)
+
+            val current = repository.currentUser.value
+            val updatedUser = current.copy(
+                name = if (state.displayName.isNotBlank()) state.displayName else current.name,
+                handle = if (state.username.isNotBlank()) "@${state.username}" else current.handle,
+                avatarUrl = state.avatarUrl,
+                bio = state.bio,
+                age = validAgeToSave ?: current.age,
+                ageDeclared = current.ageDeclared || (validAgeToSave != null),
+                gender = state.gender,
+                country = derivedCountryName ?: current.country,
+                countryCode = validCountryCodeToSave ?: current.countryCode,
+                countryDeclared = current.countryDeclared || (validCountryCodeToSave != null),
+                onboardingCompleted = true,
+                profileCompleted = true
+            )
+
+            val supabaseRepo = SupabaseSocialRepository.getInstance()
+            val canSaveCloud = SupabaseConfig.isConfigured &&
+                supabaseRepo.currentUid() != null &&
+                !repository.isPreSignInPreviewSession.value
+
+            if (canSaveCloud) {
+                val saveRes = supabaseRepo.saveProfileEdits(
+                    user = updatedUser,
+                    settings = repository.settings.value,
+                    changedAge = validAgeToSave?.takeIf { !current.ageDeclared || it != current.age },
+                    changedCountryCode = validCountryCodeToSave?.takeIf {
+                        !current.countryDeclared || !it.equals(current.countryCode, ignoreCase = true)
+                    }
+                )
+                if (saveRes.isFailure) {
+                    val mapped = SupabaseSocialRepository.mapIdentitySaveError(
+                        saveRes.exceptionOrNull() ?: IllegalStateException("Save failed")
+                    )
+                    _uiState.value = _uiState.value.copy(
+                        isSaving = false,
+                        saveError = mapped
+                    )
+                    return@launch
+                }
+                val authoritativeUser = saveRes.getOrNull() ?: updatedUser
+                repository.setAuthoritativeCurrentUser(authoritativeUser)
+            } else {
+                repository.setCurrentUser(updatedUser)
+            }
 
             val profileData = hashMapOf<String, Any>(
                 "username" to if (state.username.isNotBlank()) state.username else "user_${state.userId.take(6)}",
                 "displayName" to if (state.displayName.isNotBlank()) state.displayName else "EchoTalker",
                 "photoURL" to state.avatarUrl,
                 "bio" to state.bio,
-                "age" to state.age,
                 "gender" to state.gender,
-                "country" to state.country,
                 "ghostMode" to state.ghostMode,
                 "profileVisibility" to state.profileVisibility,
                 "onlineStatusVisible" to state.onlineStatusVisible,
@@ -222,21 +395,13 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
                 "onboardingCompleted" to true,
                 "profileCompleted" to true
             )
-
-            // Update in-memory user
-            val current = repository.currentUser.value
-            val updatedUser = current.copy(
-                name = if (state.displayName.isNotBlank()) state.displayName else current.name,
-                handle = if (state.username.isNotBlank()) "@${state.username}" else current.handle,
-                avatarUrl = state.avatarUrl,
-                bio = state.bio,
-                age = state.age,
-                gender = state.gender,
-                country = state.country,
-                onboardingCompleted = true,
-                profileCompleted = true
-            )
-            repository.setCurrentUser(updatedUser)
+            if (validAgeToSave != null) {
+                profileData["age"] = validAgeToSave
+            }
+            if (validCountryCodeToSave != null && derivedCountryName != null) {
+                profileData["countryCode"] = validCountryCodeToSave
+                profileData["country"] = derivedCountryName
+            }
 
             onboardingManager.completeOnboarding(state.userId, profileData)
             _uiState.value = _uiState.value.copy(isSaving = false, completionCelebration = true)
@@ -250,3 +415,4 @@ class OnboardingViewModel(application: Application) : AndroidViewModel(applicati
         onComplete()
     }
 }
+

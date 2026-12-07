@@ -345,4 +345,145 @@ begin
     end if;
 end $$;
 
+-- 9. Official Owner (Zavier), @zavier reservation, Safety Vault immunity & preview RPC isolation
+reset role;
+insert into auth.users (id, email, raw_user_meta_data)
+values ('55555555-5555-5555-5555-555555555555', 'zavier@echotalk.test', '{"full_name": "Zavier"}')
+on conflict (id) do nothing;
+
+-- Promote Zavier via server_set_profile_role('owner') and assign @zavier
+select public.server_set_profile_role('55555555-5555-5555-5555-555555555555', 'owner');
+update public.profiles
+   set username = 'zavier',
+       display_name = 'Zavier'
+ where id = '55555555-5555-5555-5555-555555555555';
+
+-- Ordinary member (Alice) cannot reserve/claim @zavier or access owner RPCs
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
+do $$
+begin
+    if public.check_username_available('zavier') then
+        raise exception 'FAIL: regular member saw @zavier as available';
+    end if;
+
+    begin
+        update public.profiles
+           set username = 'zavier'
+         where id = '11111111-1111-1111-1111-111111111111';
+        raise exception 'FAIL: regular member updated username to zavier';
+    exception when others then
+        -- Expected trigger / unique index rejection
+    end;
+
+    begin
+        perform public.owner_list_preview_users();
+        raise exception 'FAIL: regular member called owner_list_preview_users';
+    exception when insufficient_privilege then
+        -- Expected
+    end;
+end $$;
+
+-- Admin (Bob) cannot strip Official Owner verification or sanction Official Owner via Safety Vault
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+reset role;
+insert into public.vault_reviewers (user_id, role, granted_by)
+values ('22222222-2222-2222-2222-222222222222', 'senior_reviewer', '55555555-5555-5555-5555-555555555555')
+on conflict (user_id) do update set role = 'senior_reviewer';
+
+set local role authenticated;
+select set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
+do $$
+declare
+    v_owner_case_id uuid;
+begin
+    begin
+        perform public.admin_set_profile_verification('55555555-5555-5555-5555-555555555555', false);
+        raise exception 'FAIL: admin altered Official Owner verification';
+    exception when insufficient_privilege then
+        -- Expected
+    end;
+
+    begin
+        perform public.owner_transfer_ownership('22222222-2222-2222-2222-222222222222');
+        raise exception 'FAIL: non-owner admin invoked owner_transfer_ownership';
+    exception when insufficient_privilege then
+        -- Expected
+    end;
+
+    v_owner_case_id := public.vault_submit_report(
+        '55555555-5555-5555-5555-555555555555',
+        'spam_abuse',
+        'text',
+        'profile-check',
+        'Test report on owner'
+    );
+
+    -- Admin (reporter) also cannot decide; switch to Alice if promoted or test direct sanction block via another admin
+    reset role;
+    perform public.server_set_profile_role('44444444-4444-4444-4444-444444444444', 'admin');
+    insert into public.vault_reviewers (user_id, role, granted_by)
+    values ('44444444-4444-4444-4444-444444444444', 'senior_reviewer', '55555555-5555-5555-5555-555555555555')
+    on conflict (user_id) do update set role = 'senior_reviewer';
+
+    set local role authenticated;
+    perform set_config('request.jwt.claim.sub', '44444444-4444-4444-4444-444444444444', true);
+
+    begin
+        perform public.vault_decide(v_owner_case_id, 'warning', 'spam_abuse', 'Should fail against owner');
+        raise exception 'FAIL: admin warned Official Owner via Safety Vault';
+    exception when insufficient_privilege then
+        -- Expected
+    end;
+
+    begin
+        perform public.vault_request_block(v_owner_case_id, 'spam_abuse', 'Should fail against owner');
+        raise exception 'FAIL: admin requested permanent block on Official Owner';
+    exception when insufficient_privilege then
+        -- Expected
+    end;
+
+    -- Dismissing false report against Official Owner succeeds cleanly
+    perform public.vault_decide(v_owner_case_id, 'dismiss', 'no_violation', 'Dismiss false report');
+end $$;
+
+-- Official Owner (Zavier) holds owner privileges, cannot deactivate self, and can transfer ownership cleanly
+select set_config('request.jwt.claim.sub', '55555555-5555-5555-5555-555555555555', true);
+do $$
+declare
+    v_preview_count integer;
+    v_new_owner_flag boolean;
+    v_prev_owner_flag boolean;
+begin
+    if not public.is_owner() then
+        raise exception 'FAIL: is_owner() returned false for Official Owner Zavier';
+    end if;
+
+    if not public.check_username_available('zavier') then
+        raise exception 'FAIL: Official Owner Zavier could not retain @zavier';
+    end if;
+
+    select count(*) into v_preview_count from public.owner_list_preview_users();
+    if v_preview_count < 1 then
+        raise exception 'FAIL: owner_list_preview_users returned empty list for active users';
+    end if;
+
+    perform public.owner_log_preview_action('11111111-1111-1111-1111-111111111111', 'TEST_PREVIEW_VIEW');
+
+    begin
+        perform public.deactivate_own_profile();
+        raise exception 'FAIL: Official Owner was allowed to deactivate before ownership transfer';
+    exception when insufficient_privilege then
+        -- Expected
+    end;
+
+    perform public.owner_transfer_ownership('22222222-2222-2222-2222-222222222222');
+
+    select is_official_owner into v_new_owner_flag from public.profiles where id = '22222222-2222-2222-2222-222222222222';
+    select is_official_owner into v_prev_owner_flag from public.profiles where id = '55555555-5555-5555-5555-555555555555';
+    if not coalesce(v_new_owner_flag, false) or coalesce(v_prev_owner_flag, true) then
+        raise exception 'FAIL: ownership transfer flags mismatch new=% prev=%', v_new_owner_flag, v_prev_owner_flag;
+    end if;
+end $$;
+
 rollback;

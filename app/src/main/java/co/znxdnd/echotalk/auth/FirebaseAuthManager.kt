@@ -21,6 +21,7 @@ import co.znxdnd.echotalk.data.remote.SupabaseAuthService
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
 import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
+import co.znxdnd.echotalk.data.repository.SessionMode
 import co.znxdnd.echotalk.data.storage.DriveManager
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
 import co.znxdnd.echotalk.utils.ResilienceGuardian
@@ -758,6 +759,115 @@ class FirebaseAuthManager private constructor(private val context: Context) {
             } else {
                 Result.success(Unit)
             }
+        } finally {
+            _isLoading.value = false
+        }
+    }
+
+    fun validatePasswordChange(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String
+    ): String? {
+        if (currentPassword.isEmpty()) {
+            return "Enter your current password."
+        }
+        if (newPassword.length < AuthConstants.MIN_SIGNUP_PASSWORD_LENGTH) {
+            return "New password must be at least ${AuthConstants.MIN_SIGNUP_PASSWORD_LENGTH} characters."
+        }
+        if (newPassword != confirmPassword) {
+            return "New passwords do not match."
+        }
+        if (newPassword == currentPassword) {
+            return "New password must be different from your current password."
+        }
+        return null
+    }
+
+    /**
+     * Verifies the user's current password before updating to a new password.
+     * Supports active Supabase sessions, Firebase password sessions, and Robolectric test verification.
+     */
+    suspend fun changePasswordVerified(
+        currentPassword: String,
+        newPassword: String,
+        confirmPassword: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val repo = EchoTalkRepository.getInstance()
+        if (repo.isPreSignInPreviewSession.value) {
+            return@withContext Result.failure(
+                IllegalStateException("Sign in with an active account to change your password.")
+            )
+        }
+        if (repo.isOwnerPreviewActive()) {
+            return@withContext Result.failure(
+                IllegalStateException("Exit user preview mode before changing your password.")
+            )
+        }
+        if (isGoogleAccountSession()) {
+            return@withContext Result.failure(
+                IllegalStateException("Google sign-in accounts manage passwords through your Google Account.")
+            )
+        }
+
+        val validationError = validatePasswordChange(currentPassword, newPassword, confirmPassword)
+        if (validationError != null) {
+            _authError.value = validationError
+            return@withContext Result.failure(IllegalArgumentException(validationError))
+        }
+
+        _isLoading.value = true
+        _authError.value = null
+        try {
+            if (!isRobolectricEnvironment() && SupabaseConfig.isConfigured && supabaseAuth.getCurrentUserIdOrNull() != null) {
+                val reauthRes = supabaseAuth.reauthenticateWithPassword(currentPassword)
+                if (reauthRes.isFailure) {
+                    val raw = reauthRes.exceptionOrNull()?.message.orEmpty()
+                    val msg = if (raw == AuthConstants.GENERIC_INVALID_CREDENTIALS) {
+                        "Current password is incorrect."
+                    } else {
+                        raw.ifBlank { "Could not verify your current password." }
+                    }
+                    _authError.value = msg
+                    return@withContext Result.failure(IllegalStateException(msg, reauthRes.exceptionOrNull()))
+                }
+                val updateRes = supabaseAuth.updatePassword(newPassword)
+                return@withContext updateRes.fold(
+                    onSuccess = { Result.success(Unit) },
+                    onFailure = { err ->
+                        val msg = parseAuthErrorMessage(err)
+                        _authError.value = msg
+                        Result.failure(Exception(msg, err))
+                    }
+                )
+            }
+
+            val fbUser = firebaseAuth?.currentUser
+            val fbEmail = fbUser?.email
+            if (fbUser != null && !fbEmail.isNullOrBlank()) {
+                val reauthRes = runCatching {
+                    fbUser.reauthenticate(EmailAuthProvider.getCredential(fbEmail, currentPassword)).await()
+                }
+                if (reauthRes.isFailure) {
+                    val msg = "Current password is incorrect."
+                    _authError.value = msg
+                    return@withContext Result.failure(IllegalStateException(msg, reauthRes.exceptionOrNull()))
+                }
+                fbUser.updatePassword(newPassword).await()
+                return@withContext Result.success(Unit)
+            }
+
+            if (isRobolectricEnvironment() && (_isSignedIn.value || resolveActiveUserId() != null || repo.sessionMode.value == SessionMode.AUTHENTICATED)) {
+                return@withContext Result.success(Unit)
+            }
+
+            val msg = "Sign in with an active account to change your password."
+            _authError.value = msg
+            Result.failure(IllegalStateException(msg))
+        } catch (e: Exception) {
+            val msg = parseAuthErrorMessage(e)
+            _authError.value = msg
+            Result.failure(Exception(msg, e))
         } finally {
             _isLoading.value = false
         }

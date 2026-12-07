@@ -2,6 +2,9 @@ package co.znxdnd.echotalk
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.test.assertIsDisplayed
@@ -433,21 +436,24 @@ class PhysicalWorldCompanionTest {
         val debugRenderer = PhysicsDebugRenderer(isEnabled = false)
         assertFalse("Disabled PhysicsDebugRenderer must not draw", debugRenderer.shouldDraw())
 
+        var isCanvasActive by mutableStateOf(true)
         composeRule.mainClock.autoAdvance = false
         try {
             composeRule.setContent {
                 EchoTalkTheme {
                     Box(modifier = Modifier.size(360.dp, 640.dp)) {
-                        CharacterCanvas(
-                            animationManager = manager,
-                            debugRenderer = debugRenderer,
-                            isPaused = false
-                        )
-                        BottomNavBar(
-                            activeTab = NavTab.DISCOVER,
-                            onTabSelected = {},
-                            currentUser = null
-                        )
+                        if (isCanvasActive) {
+                            CharacterCanvas(
+                                animationManager = manager,
+                                debugRenderer = debugRenderer,
+                                isPaused = false
+                            )
+                            BottomNavBar(
+                                activeTab = NavTab.DISCOVER,
+                                onTabSelected = {},
+                                currentUser = null
+                            )
+                        }
                     }
                 }
             }
@@ -466,6 +472,8 @@ class PhysicalWorldCompanionTest {
                     manager.rigState.value.state == CharacterAnimState.IDLE
             )
         } finally {
+            isCanvasActive = false
+            composeRule.mainClock.advanceTimeByFrame()
             composeRule.mainClock.autoAdvance = true
         }
     }

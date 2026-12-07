@@ -29,9 +29,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
-import co.znxdnd.echotalk.auth.OnboardingStep
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.lazy.LazyColumn
 import co.znxdnd.echotalk.ui.components.AdaptiveContainer
-import co.znxdnd.echotalk.ui.components.tactilePress
+import co.znxdnd.echotalk.ui.components.searchCountries
 import co.znxdnd.echotalk.ui.theme.echoScreenBackground
 
 @Composable
@@ -75,10 +76,10 @@ fun OnboardingScreen(
                 }
 
                 // Progress Indicator
-                val progress = (uiState.currentStep.stepIndex + 1f) / OnboardingStep.entries.size.toFloat()
+                val progress = (uiState.currentStep.stepIndex + 1f) / OnboardingFlowStep.entries.size.toFloat()
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Step ${uiState.currentStep.stepIndex + 1} of ${OnboardingStep.entries.size}",
+                        text = "Step ${uiState.currentStep.stepIndex + 1} of ${OnboardingFlowStep.entries.size}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -94,10 +95,11 @@ fun OnboardingScreen(
                     )
                 }
 
-                // Skip button (visible on non-terminal steps)
-                if (uiState.currentStep.stepIndex < OnboardingStep.COMPLETED.stepIndex) {
+                // Skip button (visible on non-terminal steps when not blocked by under-18 selection)
+                if (uiState.currentStep.stepIndex < OnboardingFlowStep.COMPLETED.stepIndex && !uiState.isUnder18Selected) {
                     TextButton(
                         onClick = { viewModel.finishOnboarding(onFinish) },
+                        enabled = !uiState.isSaving,
                         modifier = Modifier.testTag("onboarding_skip_button")
                     ) {
                         Text(
@@ -135,21 +137,42 @@ fun OnboardingScreen(
                     label = "OnboardingStepContent"
                 ) { step ->
                     when (step) {
-                        OnboardingStep.WELCOME -> WelcomeStepContent(onStart = { viewModel.nextStep() })
-                        OnboardingStep.USERNAME -> UsernameStepContent(viewModel, uiState)
-                        OnboardingStep.PROFILE_PICTURE -> ProfilePicStepContent(viewModel, uiState)
-                        OnboardingStep.BASIC_PROFILE -> BasicProfileStepContent(viewModel, uiState)
-                        OnboardingStep.PRIVACY_DISCOVERABILITY -> PrivacyStepContent(viewModel, uiState)
-                        OnboardingStep.INTRO_DISCOVER_DMS -> IntroStepContent(viewModel, uiState)
-                        OnboardingStep.COMPLETED -> CompletedStepContent(uiState, onFinish = {
+                        OnboardingFlowStep.WELCOME -> WelcomeStepContent(onStart = { viewModel.nextStep() })
+                        OnboardingFlowStep.USERNAME -> UsernameStepContent(viewModel, uiState)
+                        OnboardingFlowStep.PROFILE_PICTURE -> ProfilePicStepContent(viewModel, uiState)
+                        OnboardingFlowStep.BASIC_PROFILE -> BasicProfileStepContent(viewModel, uiState)
+                        OnboardingFlowStep.AGE -> AgeStepContent(viewModel, uiState)
+                        OnboardingFlowStep.COUNTRY -> CountryStepContent(viewModel, uiState)
+                        OnboardingFlowStep.PRIVACY_DISCOVERABILITY -> PrivacyStepContent(viewModel, uiState)
+                        OnboardingFlowStep.INTRO_DISCOVER_DMS -> IntroStepContent(viewModel, uiState)
+                        OnboardingFlowStep.COMPLETED -> CompletedStepContent(uiState, onFinish = {
                             viewModel.finishOnboarding(onFinish)
                         })
                     }
                 }
             }
 
+            if (!uiState.saveError.isNullOrBlank()) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                        .testTag("onboarding_save_error_banner"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant
+                ) {
+                    Text(
+                        text = uiState.saveError!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                    )
+                }
+            }
+
             // Bottom Navigation Actions
-            if (uiState.currentStep != OnboardingStep.WELCOME && uiState.currentStep != OnboardingStep.COMPLETED) {
+            if (uiState.currentStep != OnboardingFlowStep.WELCOME && uiState.currentStep != OnboardingFlowStep.COMPLETED) {
+                val canContinue = viewModel.canContinueCurrentStep() && !uiState.isSaving
                 Surface(
                     color = Color.Transparent,
                     modifier = Modifier
@@ -158,6 +181,7 @@ fun OnboardingScreen(
                 ) {
                     Button(
                         onClick = { viewModel.nextStep() },
+                        enabled = canContinue,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(52.dp)
@@ -698,6 +722,7 @@ private fun CompletedStepContent(uiState: OnboardingUiState, onFinish: () -> Uni
 
         Button(
             onClick = onFinish,
+            enabled = !uiState.isSaving,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(54.dp)
@@ -706,7 +731,7 @@ private fun CompletedStepContent(uiState: OnboardingUiState, onFinish: () -> Uni
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
         ) {
             Text(
-                text = "Enter EchoTalks",
+                text = if (uiState.isSaving) "Saving..." else "Enter EchoTalks",
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White
@@ -714,3 +739,226 @@ private fun CompletedStepContent(uiState: OnboardingUiState, onFinish: () -> Uni
         }
     }
 }
+
+@Composable
+private fun AgeStepContent(viewModel: OnboardingViewModel, uiState: OnboardingUiState) {
+    val adultAges = remember { (18..99).toList() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "How old are you?",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            text = "Pick your age from the list below.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (!uiState.ageError.isNullOrBlank()) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("onboarding_under18_notice"),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = uiState.ageError!!,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.prevStep() },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("onboarding_under18_back_button")
+                    ) {
+                        Text("Back")
+                    }
+                }
+            }
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { viewModel.selectUnder18() }
+                .testTag("onboarding_age_under18_option"),
+            shape = RoundedCornerShape(12.dp),
+            color = if (uiState.isUnder18Selected) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+            }
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Under 18",
+                    fontSize = 15.sp,
+                    fontWeight = if (uiState.isUnder18Selected) FontWeight.Bold else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(280.dp)
+                .testTag("onboarding_age_picker_list"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(adultAges) { ageOption ->
+                val isSelected = !uiState.isUnder18Selected && uiState.age == ageOption
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { viewModel.selectAge(ageOption) }
+                        .testTag("onboarding_age_option_$ageOption"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$ageOption",
+                            fontSize = 15.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected age $ageOption",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CountryStepContent(viewModel: OnboardingViewModel, uiState: OnboardingUiState) {
+    val countries = remember(uiState.countrySearchQuery) {
+        searchCountries(uiState.countrySearchQuery)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = "Where are you from?",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            text = "Search and choose your country.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedTextField(
+            value = uiState.countrySearchQuery,
+            onValueChange = { viewModel.updateCountrySearchQuery(it) },
+            placeholder = { Text("Search country...") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("onboarding_country_search_input")
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(300.dp)
+                .testTag("onboarding_country_picker_list"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            items(countries, key = { it.code }) { option ->
+                val isSelected = uiState.countryCode.equals(option.code, ignoreCase = true)
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable { viewModel.selectCountry(option.code) }
+                        .testTag("onboarding_country_option_${option.code}"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (isSelected) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${option.flag}  ${option.name}",
+                            fontSize = 14.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = "Selected ${option.name}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

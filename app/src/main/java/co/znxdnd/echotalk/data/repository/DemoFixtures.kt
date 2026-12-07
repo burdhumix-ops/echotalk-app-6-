@@ -37,7 +37,6 @@ object DemoFixtures {
             friendStatus = "accepted",
             bannerUrl = "https://images.unsplash.com/photo-1518770660439-4636190af475?w=1200&auto=format&fit=crop&q=80",
             audioPreviewTitle = "San Francisco Skyline Beats (5s)",
-            ipVerified = true,
             isVerified = true,
             verificationStatus = "approved",
             profileCompleted = true,
@@ -67,7 +66,6 @@ object DemoFixtures {
             friendStatus = "accepted",
             bannerUrl = "https://images.unsplash.com/photo-1483728642387-6c3bdd6c93e5?w=1200&auto=format&fit=crop&q=80",
             audioPreviewTitle = "Bossa Nova Sunset Vibes (5s)",
-            ipVerified = true,
             isVerified = true,
             verificationStatus = "approved"
         ),
@@ -95,7 +93,6 @@ object DemoFixtures {
             friendStatus = "accepted",
             bannerUrl = "https://images.unsplash.com/photo-1502602898657-3e91760cbb34?w=1200&auto=format&fit=crop&q=80",
             audioPreviewTitle = "Parisian Rain Lo-Fi (5s)",
-            ipVerified = true,
             isVerified = true,
             verificationStatus = "approved"
         ),
@@ -121,8 +118,7 @@ object DemoFixtures {
             isLiked = false,
             friendStatus = "accepted",
             bannerUrl = "https://images.unsplash.com/photo-1503899036084-c55cdd92da26?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Shibuya Neon Synth Pulse (5s)",
-            ipVerified = true
+            audioPreviewTitle = "Shibuya Neon Synth Pulse (5s)"
         ),
         User(
             id = "u-elena",
@@ -146,8 +142,7 @@ object DemoFixtures {
             isLiked = false,
             friendStatus = "none",
             bannerUrl = "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Baltic Aurora Synthwave (5s)",
-            ipVerified = true
+            audioPreviewTitle = "Baltic Aurora Synthwave (5s)"
         ),
         User(
             id = "u-maya",
@@ -171,8 +166,7 @@ object DemoFixtures {
             isLiked = false,
             friendStatus = "none",
             bannerUrl = "https://images.unsplash.com/photo-1525625293386-3f8f99389edd?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Singapore Rooftop Ambience (5s)",
-            ipVerified = true
+            audioPreviewTitle = "Singapore Rooftop Ambience (5s)"
         ),
         User(
             id = "u-amara",
@@ -196,8 +190,7 @@ object DemoFixtures {
             isLiked = false,
             friendStatus = "accepted",
             bannerUrl = "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Lagos Groove Percussion (5s)",
-            ipVerified = true
+            audioPreviewTitle = "Lagos Groove Percussion (5s)"
         ),
         User(
             id = "u-matteo",
@@ -221,8 +214,7 @@ object DemoFixtures {
             isLiked = false,
             friendStatus = "accepted",
             bannerUrl = "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=1200&auto=format&fit=crop&q=80",
-            audioPreviewTitle = "Duomo Piano Interlude (5s)",
-            ipVerified = true
+            audioPreviewTitle = "Duomo Piano Interlude (5s)"
         )
     )
 

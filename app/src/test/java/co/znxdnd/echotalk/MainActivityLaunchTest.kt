@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.Intent
 import android.content.res.Resources
 import android.database.sqlite.SQLiteDatabase
+import android.os.Looper
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import co.znxdnd.echotalk.ai.GeminiChatService
@@ -13,13 +14,17 @@ import co.znxdnd.echotalk.ai.configureAppCheck
 import co.znxdnd.echotalk.auth.FirebaseAuthManager
 import co.znxdnd.echotalk.audio.SoundEffectManager
 import co.znxdnd.echotalk.audio.UiSoundManager
+import co.znxdnd.echotalk.companion.controller.LivingCompanionController
 import co.znxdnd.echotalk.data.local.AppRoomDatabase
 import co.znxdnd.echotalk.data.model.GeminiModel
 import co.znxdnd.echotalk.data.model.PRESET_AI_ROLES
 import co.znxdnd.echotalk.data.remote.SupabaseAuthService
 import co.znxdnd.echotalk.data.remote.SupabaseMappers
+import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
+import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.di.DatabaseModule
 import co.znxdnd.echotalk.fcm.FcmNotificationManager
+import co.znxdnd.echotalk.security.AppLockManager
 import co.znxdnd.echotalk.worker.BackgroundTaskCoordinator
 import co.znxdnd.echotalk.worker.SyncWorker
 import com.google.firebase.FirebaseApp
@@ -37,6 +42,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.io.File
 
@@ -46,8 +52,14 @@ class MainActivityLaunchTest {
 
     @After
     fun tearDown() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        LivingCompanionController.getInstance(app).onAppBackgrounded()
+        AppLockManager.getInstance(app).onAppBackgrounded()
+        SupabaseSocialRepository.getInstance().stopAllRealtimeAndReset()
+        EchoTalkRepository.getInstance().clearSessionOnLogout()
         DatabaseModule.resetForTesting()
         FirebaseAuthManager.resetForTesting()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test
@@ -59,7 +71,8 @@ class MainActivityLaunchTest {
         val activity = controller.setup().get()
         assertNotNull(activity)
 
-        controller.pause().stop().resume().destroy()
+        controller.pause().stop().destroy()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
     @Test

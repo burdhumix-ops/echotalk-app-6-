@@ -121,7 +121,11 @@ fun SettingsScreen(
     val chatBackground by repository.chatBackground.collectAsState()
 
     val authManager = remember { FirebaseAuthManager.getInstance(context) }
-    val isGoogleSignedIn by authManager.isSignedIn.collectAsState()
+    val isAuthSignedIn by authManager.isSignedIn.collectAsState()
+    val authIdToken by authManager.idToken.collectAsState()
+    val isGoogleSignedIn = remember(currentUser.id, isAuthSignedIn, authIdToken) {
+        authManager.isGoogleAccountSession()
+    }
     val googleEmail by authManager.userEmail.collectAsState()
 
     val driveManager = remember { DriveManager.getInstance(context) }
@@ -563,6 +567,7 @@ fun SettingsScreen(
                                         onDismiss()
                                         onOpenSafetyVault()
                                     },
+                                    onChangePassword = { showChangePasswordDialog = true },
                                     onDismissSettings = onDismiss
                                 )
                             }
@@ -579,65 +584,10 @@ fun SettingsScreen(
     // =========================================================
 
     if (showChangePasswordDialog) {
-        var currentPass by remember { mutableStateOf("") }
-        var newPass by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showChangePasswordDialog = false },
-            modifier = Modifier.imePadding(),
-            containerColor = echoAdaptiveSurfaceColor(AuroraGlassTint.DIALOG),
-            title = { Text("Change Password", fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = currentPass,
-                        onValueChange = { currentPass = it },
-                        label = { Text("Current Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = newPass,
-                        onValueChange = { newPass = it },
-                        label = { Text("New Password") },
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val trimmed = newPass.trim()
-                        if (trimmed.length < 6) {
-                            Toast.makeText(context, "New password must be at least 6 characters.", Toast.LENGTH_SHORT).show()
-                            return@Button
-                        }
-                        coroutineScope.launch {
-                            val res = co.znxdnd.echotalk.data.remote.SupabaseAuthService.getInstance(context)
-                                .updatePassword(trimmed)
-                            showChangePasswordDialog = false
-                            if (res.isSuccess) {
-                                Toast.makeText(context, "Password updated successfully.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(
-                                    context,
-                                    res.exceptionOrNull()?.message ?: "Could not update password.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }
-                ) {
-                    Text("Save")
-                }
-            },
-            dismissButton = {
-                OutlinedButton(onClick = { showChangePasswordDialog = false }) {
-                    Text("Cancel")
-                }
-            }
+        ChangePasswordDialog(
+            onDismiss = { showChangePasswordDialog = false },
+            onPasswordUpdated = { showChangePasswordDialog = false },
+            isGoogleAccount = isGoogleSignedIn
         )
     }
 
@@ -1687,6 +1637,7 @@ private fun SettingsAccountPage(
                 title = "Change Password",
                 subtitle = "Update authentication password securely",
                 actionLabel = "Update",
+                buttonTestTag = "settings_change_password_button",
                 onClick = onChangePassword
             )
         }
@@ -3121,6 +3072,7 @@ private fun SettingsOwnerPage(
     isSafetyReviewer: Boolean,
     onOpenVault: () -> Unit,
     onOpenSafetyVault: () -> Unit,
+    onChangePassword: () -> Unit = {},
     onDismissSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -3181,6 +3133,24 @@ private fun SettingsOwnerPage(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+        item {
+            OutlinedButton(
+                onClick = onChangePassword,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("owner_change_password_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.LockReset,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Change Account Password", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         if (isSafetyReviewer) {
@@ -3694,6 +3664,7 @@ private fun SettingsFullPageActionRow(
     subtitle: String,
     actionLabel: String,
     isDestructive: Boolean = false,
+    buttonTestTag: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -3738,7 +3709,10 @@ private fun SettingsFullPageActionRow(
                 onClick = onClick,
                 shape = RoundedCornerShape(10.dp),
                 colors = if (isDestructive) ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .then(if (buttonTestTag != null) Modifier.testTag(buttonTestTag) else Modifier)
             ) {
                 Text(actionLabel, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }

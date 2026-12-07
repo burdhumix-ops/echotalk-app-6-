@@ -21,12 +21,15 @@ data class User(
     val friendStatus: String = if (isFriend) "accepted" else "none", // "none", "pending", "accepted"
     val bannerUrl: String = "",
     val audioPreviewTitle: String = "Ambient Chillout (5s)",
-    val ipVerified: Boolean = true,
     val isVerified: Boolean = false, // Blue tick verification badge
     val isOfficialOwner: Boolean = false, // Official app owner (e.g. Zavier)
     val verificationStatus: String = "none", // "none", "pending", "approved", "rejected"
     val verificationPhotoUrl: String? = null,
     val verificationSubmittedAt: Long? = null,
+    val ageDeclared: Boolean = false,
+    val countryDeclared: Boolean = false,
+    val countryVerification: String = "none",
+    val createdAt: Long? = null,
     val onboardingCompleted: Boolean = true,
     val profileCompleted: Boolean = true,
     val lastSeenAtMillis: Long? = null,

@@ -85,7 +85,11 @@ import co.znxdnd.echotalk.data.model.GameChallengeData
 import co.znxdnd.echotalk.data.model.User
 import co.znxdnd.echotalk.data.personalization.PersonalizationManager
 import co.znxdnd.echotalk.data.personalization.SmartPersonalizationEngine
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import co.znxdnd.echotalk.data.local.settingsDataStore
 import co.znxdnd.echotalk.data.remote.SupabaseConfig
+import co.znxdnd.echotalk.data.remote.SupabaseSocialRepository
 import co.znxdnd.echotalk.data.model.UserStoryGroup
 import co.znxdnd.echotalk.data.repository.ChatBackgroundPreset
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
@@ -100,10 +104,11 @@ import co.znxdnd.echotalk.utils.ConversationSearchEngine
 import co.znxdnd.echotalk.utils.EchoHapticManager
 import co.znxdnd.echotalk.utils.MessageTimelineUtils
 import co.znxdnd.echotalk.utils.SmartReplyRanker
-import co.znxdnd.echotalk.utils.getCountryFlag
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private val DM_SAFETY_NOTE_DISMISSED_KEYS = stringSetPreferencesKey("dm_safety_note_dismissed_ids")
 
 enum class BubbleAccent(val id: String, val title: String, val color: Color) {
     DEFAULT("default", "Classic Theme", Color(0xFF6366F1)),
@@ -187,11 +192,22 @@ fun DMsScreen(
     // Message selection context menu & dissolve animation
     var selectedMessageForMenu by remember { mutableStateOf<ChatMessage?>(null) }
     var reportMessageTarget by remember(activePartnerId) { mutableStateOf<ChatMessage?>(null) }
+    var reportUserTarget by remember(activePartnerId) { mutableStateOf<User?>(null) }
+    var blockUserTarget by remember(activePartnerId) { mutableStateOf<User?>(null) }
     var messageToForward by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedPartnerForActions by remember { mutableStateOf<User?>(null) }
     val dissolvingMessageIds = remember { mutableStateListOf<String>() }
     val dissolvingConversationIds = remember { mutableStateListOf<String>() }
     var partnerPendingDeletion by remember { mutableStateOf<User?>(null) }
+
+    var safetyNotePrefsLoaded by remember { mutableStateOf(false) }
+    var dismissedSafetyNoteKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(context) {
+        context.settingsDataStore.data.collect { prefs ->
+            dismissedSafetyNoteKeys = prefs[DM_SAFETY_NOTE_DISMISSED_KEYS] ?: emptySet()
+            safetyNotePrefsLoaded = true
+        }
+    }
 
     // Voice recording & in-chat search
     var isRecording by remember { mutableStateOf(false) }
@@ -707,7 +723,7 @@ fun DMsScreen(
                                 if (activePartner.isVerified) {
                                     BlueTickBadge(size = 14.dp)
                                 }
-                                val headerFlag = getCountryFlag(activePartner.countryCode)
+                                val headerFlag = visibleCountryFlag(activePartner)
                                 if (headerFlag.isNotBlank()) {
                                     Text(
                                         text = headerFlag,
@@ -935,6 +951,52 @@ fun DMsScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
+                                            text = "Report",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Flag,
+                                            contentDescription = "Report user",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderOverflowMenu = false
+                                        reportUserTarget = activePartner
+                                    },
+                                    modifier = Modifier.testTag("dm_header_report_item")
+                                )
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isPartnerBlocked) "Unblock" else "Block",
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Default.Block,
+                                            contentDescription = if (isPartnerBlocked) "Unblock user" else "Block user",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    },
+                                    onClick = {
+                                        showHeaderOverflowMenu = false
+                                        blockUserTarget = activePartner
+                                    },
+                                    modifier = Modifier.testTag("dm_header_block_item")
+                                )
+
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
                                             text = "Delete chat",
                                             color = MaterialTheme.colorScheme.error,
                                             fontWeight = FontWeight.Medium,
@@ -1068,6 +1130,75 @@ fun DMsScreen(
                             modifier = Modifier.height(28.dp)
                         ) {
                             Text("Decline", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = semanticColors.redRejected)
+                        }
+                    }
+                }
+            }
+
+            // One-time dismissible safety note for non-friends, stored locally in DataStore by conversation ID
+            var resolvedConversationId by remember(activePartner.id) { mutableStateOf(activePartner.id) }
+            LaunchedEffect(activePartner.id) {
+                val canLookupCloudConv = SupabaseConfig.isConfigured &&
+                    !repository.isPreSignInPreviewSession.value &&
+                    SupabaseSocialRepository.getInstance().currentUid() != null
+                if (canLookupCloudConv) {
+                    val cloudConvId = SupabaseSocialRepository.getInstance()
+                        .getOrCreateConversationId(activePartner.id)
+                        .getOrNull()
+                        ?.takeIf { it.isNotBlank() }
+                    if (cloudConvId != null) {
+                        resolvedConversationId = cloudConvId
+                    }
+                }
+            }
+            val showNonFriendSafetyNote = safetyNotePrefsLoaded &&
+                !activePartner.isFriend &&
+                !dismissedSafetyNoteKeys.contains(resolvedConversationId)
+            AnimatedVisibility(visible = showNonFriendSafetyNote) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("dm_safety_note_banner"),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Be careful sharing money, passwords or personal details. You can report or block anyone from their profile.",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                val dismissedKey = resolvedConversationId
+                                dismissedSafetyNoteKeys = dismissedSafetyNoteKeys + dismissedKey
+                                coroutineScope.launch {
+                                    context.settingsDataStore.edit { prefs ->
+                                        val existing = prefs[DM_SAFETY_NOTE_DISMISSED_KEYS] ?: emptySet()
+                                        prefs[DM_SAFETY_NOTE_DISMISSED_KEYS] = existing + dismissedKey
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("dm_safety_note_dismiss")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Dismiss safety note",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
@@ -2248,6 +2379,157 @@ fun DMsScreen(
                     }
                 )
             }
+
+            if (reportUserTarget != null) {
+                val targetUser = reportUserTarget!!
+                var selectedReasonCode by remember(targetUser.id) { mutableStateOf(VaultReasonCodes.REPORTABLE.first().code) }
+                var reportNote by remember(targetUser.id) { mutableStateOf("") }
+                var isSubmittingReport by remember(targetUser.id) { mutableStateOf(false) }
+                var reportError by remember(targetUser.id) { mutableStateOf<String?>(null) }
+
+                AlertDialog(
+                    onDismissRequest = { if (!isSubmittingReport) reportUserTarget = null },
+                    title = {
+                        Text(
+                            text = "Report ${targetUser.name}",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                text = "Select a safety reason to send this report to the Safety Review Vault:",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                VaultReasonCodes.REPORTABLE.forEach { rc ->
+                                    FilterChip(
+                                        selected = selectedReasonCode == rc.code,
+                                        onClick = { selectedReasonCode = rc.code },
+                                        label = { Text(rc.label, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = reportNote,
+                                onValueChange = { if (it.length <= 500) reportNote = it },
+                                label = { Text("Details (optional)") },
+                                minLines = 2,
+                                maxLines = 4,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (!reportError.isNullOrBlank()) {
+                                Text(
+                                    text = reportError!!,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                isSubmittingReport = true
+                                reportError = null
+                                coroutineScope.launch {
+                                    val result = repository.submitSafetyVaultReport(
+                                        subjectUserId = targetUser.id,
+                                        reasonCode = selectedReasonCode,
+                                        itemKind = "text",
+                                        itemRef = "dm:${targetUser.id}",
+                                        itemText = reportNote.trim().ifBlank { "DM user report on @${targetUser.handle.removePrefix("@")}" },
+                                        contextKind = "dm",
+                                        partnerId = targetUser.id
+                                    )
+                                    isSubmittingReport = false
+                                    result.onSuccess {
+                                        reportUserTarget = null
+                                        confirmationController.show("Report submitted for safety review.")
+                                    }.onFailure { err ->
+                                        reportError = err.message ?: "Could not submit report."
+                                    }
+                                }
+                            },
+                            enabled = !isSubmittingReport,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dm_header_report_submit_button")
+                        ) {
+                            Text(if (isSubmittingReport) "Submitting..." else "Submit Report")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { reportUserTarget = null },
+                            enabled = !isSubmittingReport,
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            if (blockUserTarget != null) {
+                val targetUser = blockUserTarget!!
+                val alreadyBlocked = settings.blockedUsers.contains(targetUser.id)
+                AlertDialog(
+                    onDismissRequest = { blockUserTarget = null },
+                    title = {
+                        Text(
+                            text = if (alreadyBlocked) "Unblock ${targetUser.name}?" else "Block ${targetUser.name}?",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = if (alreadyBlocked) {
+                                "They will be able to message and call you again."
+                            } else {
+                                "They won't be able to send you messages or calls."
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                if (alreadyBlocked) {
+                                    repository.unblockUser(targetUser.id)
+                                    confirmationController.show("${targetUser.name} unblocked.")
+                                } else {
+                                    repository.blockUser(targetUser.id)
+                                    confirmationController.show("${targetUser.name} blocked.")
+                                }
+                                blockUserTarget = null
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dm_header_block_confirm_button")
+                        ) {
+                            Text(if (alreadyBlocked) "Unblock" else "Block")
+                        }
+                    },
+                    dismissButton = {
+                        OutlinedButton(
+                            onClick = { blockUserTarget = null },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
         }
         }
     }
@@ -2870,11 +3152,14 @@ fun DMsScreen(
                                                                 color = MaterialTheme.colorScheme.tertiary
                                                             )
                                                         }
-                                                        Text(text = getCountryFlag(partner.countryCode), fontSize = 11.sp)
+                                                        val rowFlag = visibleCountryFlag(partner)
+                                                        if (rowFlag.isNotBlank()) {
+                                                            Text(text = rowFlag, fontSize = 11.sp)
+                                                        }
                                                     }
 
                                                     val displayTimestamp = lastMsg?.timestamp.orEmpty()
-                                                    if (displayTimestamp.isNotEmpty()) {
+                                                     if (displayTimestamp.isNotEmpty()) {
                                                         Text(
                                                             text = displayTimestamp,
                                                             fontSize = 11.5.sp,
@@ -2906,9 +3191,10 @@ fun DMsScreen(
                                                         }
 
                                                         val isPartnerRowTyping = typingParticipants[partner.id] == true
+                                                        val rowCountry = visibleCountryName(partner)
                                                         val snippetText = when {
                                                             isPartnerRowTyping -> "typing..."
-                                                            lastMsg == null -> "${partner.country} • @${partner.handle}"
+                                                            lastMsg == null -> if (rowCountry != null) "$rowCountry • @${partner.handle}" else "@${partner.handle}"
                                                             lastMsg.isSticker -> "Sticker ${lastMsg.text}"
                                                             lastMsg.isGif -> "GIF • ${lastMsg.text}"
                                                             lastMsg.isAudio -> "Voice message (${lastMsg.audioDuration ?: "0:12"})"
@@ -3241,8 +3527,9 @@ fun DMsScreen(
                                     }
                                 }
                             }
+                            val sheetCountry = visibleCountryName(targetPartner)
                             Text(
-                                text = "@${targetPartner.handle} • ${targetPartner.country}",
+                                text = if (sheetCountry != null) "@${targetPartner.handle} • $sheetCountry" else "@${targetPartner.handle}",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

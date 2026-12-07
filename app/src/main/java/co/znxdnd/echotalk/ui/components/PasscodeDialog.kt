@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.*
@@ -18,11 +19,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import co.znxdnd.echotalk.R
+import co.znxdnd.echotalk.auth.FirebaseAuthManager
 import co.znxdnd.echotalk.data.repository.EchoTalkRepository
 import co.znxdnd.echotalk.ui.theme.AuroraGlassTint
 import co.znxdnd.echotalk.ui.theme.AuroraPulseInkPrimary
@@ -53,8 +57,17 @@ fun PasscodeDialog(
     val coroutineScope = rememberCoroutineScope()
     var errorMessage by remember { mutableStateOf("") }
     var isVerifying by remember { mutableStateOf(false) }
+    var showChangePasswordDialog by remember { mutableStateOf(false) }
+
+    val authManager = remember(context) { FirebaseAuthManager.getInstance(context) }
+    val isSignedIn by authManager.isSignedIn.collectAsState()
+    val isPreviewSession by repository.isPreSignInPreviewSession.collectAsState()
+    val ownerPreviewSession by repository.ownerPreviewSession.collectAsState()
 
     val hasVerifiedAdminSession = isCurrentlyUnlocked && (serverRole == "owner" || serverRole == "admin")
+    val canChangePasswordInGateway = !isPreviewSession &&
+        ownerPreviewSession == null &&
+        (hasVerifiedAdminSession || isSignedIn || !repository.resolveCanonicalAccountId().isNullOrBlank())
 
     val isAuroraPulse = ThemeManager.colors.isAuroraPulse
     val accentColor = if (isAuroraPulse) AuroraPulseViolet else Color(0xFFE8A5C8)
@@ -250,7 +263,47 @@ fun PasscodeDialog(
                         )
                     }
                 }
+
+                if (canChangePasswordInGateway) {
+                    OutlinedButton(
+                        enabled = !isVerifying,
+                        onClick = {
+                            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                            showChangePasswordDialog = true
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            accentColor.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("gateway_change_password_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LockReset,
+                            contentDescription = null,
+                            tint = titleColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.action_change_password),
+                            color = titleColor,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
             }
         }
+    }
+
+    if (showChangePasswordDialog) {
+        ChangePasswordDialog(
+            onDismiss = { showChangePasswordDialog = false },
+            onPasswordUpdated = { showChangePasswordDialog = false }
+        )
     }
 }

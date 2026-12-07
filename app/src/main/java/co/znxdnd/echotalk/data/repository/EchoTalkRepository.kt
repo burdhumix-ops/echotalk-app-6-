@@ -543,10 +543,12 @@ class EchoTalkRepository private constructor() {
                 .onSuccess { (convId, remoteMsgs) ->
                     if (resolveCanonicalAccountId() != expectedOwner) return@launch
                     val unexpiredRemote = filterActiveUnexpiredMessages(remoteMsgs, System.currentTimeMillis())
-                    val existing = filterActiveUnexpiredMessages(_dms.value[partnerId] ?: emptyList())
-                    val merged = (unexpiredRemote + existing).distinctBy { it.id }
-                    _dms.value = _dms.value + (partnerId to merged)
-                    _dmHasMore.value = _dmHasMore.value + (partnerId to (remoteMsgs.size >= SupabaseConfig.DM_PAGE_SIZE))
+                    _dms.update { currentMap ->
+                        val existing = filterActiveUnexpiredMessages(currentMap[partnerId] ?: emptyList())
+                        val merged = (unexpiredRemote + existing).distinctBy { it.id }
+                        currentMap + (partnerId to merged)
+                    }
+                    _dmHasMore.update { it + (partnerId to (remoteMsgs.size >= SupabaseConfig.DM_PAGE_SIZE)) }
                     if (unexpiredRemote.isNotEmpty()) {
                         dmOldestCursor[partnerId] = unexpiredRemote.first().timestamp
                     }
@@ -575,10 +577,14 @@ class EchoTalkRepository private constructor() {
                         return@launch
                     }
                     val unexpiredRemote = filterActiveUnexpiredMessages(remoteMsgs, System.currentTimeMillis())
-                    val merged = (unexpiredRemote + existing).distinctBy { it.id }
-                    val added = (merged.size - existing.size).coerceAtLeast(0)
-                    _dms.value = _dms.value + (partnerId to merged)
-                    _dmHasMore.value = _dmHasMore.value + (partnerId to (remoteMsgs.size >= pageSize))
+                    var added = 0
+                    _dms.update { currentMap ->
+                        val latestExisting = filterActiveUnexpiredMessages(currentMap[partnerId] ?: emptyList())
+                        val merged = (unexpiredRemote + latestExisting).distinctBy { it.id }
+                        added = (merged.size - latestExisting.size).coerceAtLeast(0)
+                        currentMap + (partnerId to merged)
+                    }
+                    _dmHasMore.update { it + (partnerId to (remoteMsgs.size >= pageSize)) }
                     onLoaded?.invoke(added)
                 }
                 .onFailure {
@@ -597,21 +603,25 @@ class EchoTalkRepository private constructor() {
             roomId = roomId,
             onMessageUpsert = { msg ->
                 if (resolveCanonicalAccountId() != expectedOwner) return@observeRoomRealtime
-                _rooms.value = _rooms.value.map { r ->
-                    if (r.id == roomId) {
-                        val updated = if (r.messages.any { it.id == msg.id }) {
-                            r.messages.map { if (it.id == msg.id) msg else it }
-                        } else {
-                            r.messages + msg
-                        }
-                        r.copy(messages = updated)
-                    } else r
+                _rooms.update { rooms ->
+                    rooms.map { r ->
+                        if (r.id == roomId) {
+                            val updated = if (r.messages.any { it.id == msg.id }) {
+                                r.messages.map { if (it.id == msg.id) msg else it }
+                            } else {
+                                r.messages + msg
+                            }
+                            r.copy(messages = updated)
+                        } else r
+                    }
                 }
             },
             onMessageDelete = { deletedId ->
                 if (resolveCanonicalAccountId() != expectedOwner) return@observeRoomRealtime
-                _rooms.value = _rooms.value.map { r ->
-                    if (r.id == roomId) r.copy(messages = r.messages.filter { it.id != deletedId }) else r
+                _rooms.update { rooms ->
+                    rooms.map { r ->
+                        if (r.id == roomId) r.copy(messages = r.messages.filter { it.id != deletedId }) else r
+                    }
                 }
             }
         )
@@ -629,13 +639,15 @@ class EchoTalkRepository private constructor() {
                 if (incoming.expiresAtMillis > 0L && incoming.expiresAtMillis <= System.currentTimeMillis()) {
                     return@observeDirectConversationRealtime
                 }
-                val thread = filterActiveUnexpiredMessages(_dms.value[partnerId] ?: emptyList())
-                val updated = if (thread.any { it.id == incoming.id }) {
-                    thread.map { if (it.id == incoming.id) incoming else it }
-                } else {
-                    thread + incoming
+                _dms.update { currentMap ->
+                    val thread = filterActiveUnexpiredMessages(currentMap[partnerId] ?: emptyList())
+                    val updated = if (thread.any { it.id == incoming.id }) {
+                        thread.map { if (it.id == incoming.id) incoming else it }
+                    } else {
+                        thread + incoming
+                    }
+                    currentMap + (partnerId to updated)
                 }
-                _dms.value = _dms.value + (partnerId to updated)
                 sessionIoScope.launch {
                     if (expectedOwner == null || resolveCanonicalAccountId() == expectedOwner) {
                         cacheIncomingMessageSuspend(partnerId, incoming)
@@ -644,8 +656,10 @@ class EchoTalkRepository private constructor() {
             },
             onMessageUnsentOrDeleted = { deletedId ->
                 if (expectedOwner != null && resolveCanonicalAccountId() != expectedOwner) return@observeDirectConversationRealtime
-                val thread = _dms.value[partnerId] ?: emptyList()
-                _dms.value = _dms.value + (partnerId to thread.filter { it.id != deletedId })
+                _dms.update { currentMap ->
+                    val thread = currentMap[partnerId] ?: emptyList()
+                    currentMap + (partnerId to thread.filter { it.id != deletedId })
+                }
                 val ownerSnapshot = expectedOwner ?: return@observeDirectConversationRealtime
                 roomDatabase?.let { db ->
                     sessionIoScope.launch {
@@ -805,9 +819,13 @@ class EchoTalkRepository private constructor() {
             nowMs + DM_EXPIRATION_MILLIS
         }
         val normalizedMessage = message.copy(expiresAtMillis = effectiveExpiresAt)
-        val currentThread = filterActiveUnexpiredMessages(_dms.value[conversationId] ?: emptyList(), nowMs)
-        if (currentThread.none { it.id == normalizedMessage.id }) {
-            _dms.value = _dms.value + (conversationId to (currentThread + normalizedMessage))
+        _dms.update { currentMap ->
+            val currentThread = filterActiveUnexpiredMessages(currentMap[conversationId] ?: emptyList(), nowMs)
+            if (currentThread.none { it.id == normalizedMessage.id }) {
+                currentMap + (conversationId to (currentThread + normalizedMessage))
+            } else {
+                currentMap
+            }
         }
         val ownerId = resolveCanonicalAccountId() ?: return
         if (_sessionMode.value != SessionMode.AUTHENTICATED) return
@@ -874,25 +892,29 @@ class EchoTalkRepository private constructor() {
                 mgr.flushQueueWithCallbacks(
                     onMessageDelivered = { recipientId, deliveredMsg ->
                         if (resolveCanonicalAccountId() != expectedOwner) return@flushQueueWithCallbacks
-                        val thread = _dms.value[recipientId] ?: emptyList()
-                        val updatedThread = thread.map { m ->
-                            if (m.id == deliveredMsg.id || (m.text == deliveredMsg.text && m.status == "sending")) {
-                                deliveredMsg
-                            } else m
+                        _dms.update { currentMap ->
+                            val thread = currentMap[recipientId] ?: emptyList()
+                            val updatedThread = thread.map { m ->
+                                if (m.id == deliveredMsg.id || (m.text == deliveredMsg.text && m.status == "sending")) {
+                                    deliveredMsg
+                                } else m
+                            }
+                            currentMap + (recipientId to updatedThread)
                         }
-                        _dms.value = _dms.value + (recipientId to updatedThread)
                     },
                     onRoomMessageDelivered = { roomId, deliveredMsg ->
                         if (resolveCanonicalAccountId() != expectedOwner) return@flushQueueWithCallbacks
-                        _rooms.value = _rooms.value.map { r ->
-                            if (r.id == roomId) {
-                                val updatedMsgs = r.messages.map { m ->
-                                    if (m.id == deliveredMsg.id || (m.text == deliveredMsg.text && m.status == "sending")) {
-                                        deliveredMsg
-                                    } else m
-                                }
-                                r.copy(messages = updatedMsgs)
-                            } else r
+                        _rooms.update { rooms ->
+                            rooms.map { r ->
+                                if (r.id == roomId) {
+                                    val updatedMsgs = r.messages.map { m ->
+                                        if (m.id == deliveredMsg.id || (m.text == deliveredMsg.text && m.status == "sending")) {
+                                            deliveredMsg
+                                        } else m
+                                    }
+                                    r.copy(messages = updatedMsgs)
+                                } else r
+                            }
                         }
                     }
                 )
@@ -1063,21 +1085,22 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateNotificationOption(option: String, enabled: Boolean) {
-        val s = _settings.value
-        val updated = when (option) {
-            "dm" -> s.copy(notifyDirectMessages = enabled)
-            "msg_req" -> s.copy(notifyMessageRequests = enabled)
-            "conn_req" -> s.copy(notifyConnectionRequests = enabled)
-            "room_invite" -> s.copy(notifyRoomInvitations = enabled)
-            "room_mentions" -> s.copy(notifyRoomMentions = enabled)
-            "incoming_call" -> s.copy(notifyIncomingCalls = enabled)
-            "missed_call" -> s.copy(notifyMissedCalls = enabled)
-            "system" -> s.copy(notifySystem = enabled)
-            "sound" -> s.copy(notificationSound = enabled)
-            "vibration" -> s.copy(notificationVibration = enabled)
-            else -> s
+        if (!guardWritable("Updating notification settings")) return
+        _settings.update { s ->
+            when (option) {
+                "dm" -> s.copy(notifyDirectMessages = enabled)
+                "msg_req" -> s.copy(notifyMessageRequests = enabled)
+                "conn_req" -> s.copy(notifyConnectionRequests = enabled)
+                "room_invite" -> s.copy(notifyRoomInvitations = enabled)
+                "room_mentions" -> s.copy(notifyRoomMentions = enabled)
+                "incoming_call" -> s.copy(notifyIncomingCalls = enabled)
+                "missed_call" -> s.copy(notifyMissedCalls = enabled)
+                "system" -> s.copy(notifySystem = enabled)
+                "sound" -> s.copy(notificationSound = enabled)
+                "vibration" -> s.copy(notificationVibration = enabled)
+                else -> s
+            }
         }
-        _settings.value = updated
         repositoryScope.launch {
             settingsDataStore?.updateNotificationOption(option, enabled)
         }
@@ -1085,7 +1108,8 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateChatWallpaper(wallpaperId: String) {
-        _settings.value = _settings.value.copy(chatWallpaper = wallpaperId)
+        if (!guardWritable("Updating chat wallpaper")) return
+        _settings.update { it.copy(chatWallpaper = wallpaperId) }
         val preset = ChatBackgroundPreset.entries.find { it.id == wallpaperId } ?: ChatBackgroundPreset.DEFAULT
         _chatBackground.value = preset
         repositoryScope.launch {
@@ -1095,7 +1119,8 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateChatTextSize(size: String) {
-        _settings.value = _settings.value.copy(chatTextSize = size)
+        if (!guardWritable("Updating chat text size")) return
+        _settings.update { it.copy(chatTextSize = size) }
         repositoryScope.launch {
             settingsDataStore?.updateChatTextSize(size)
         }
@@ -1103,49 +1128,56 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateReduceAnimations(reduce: Boolean) {
-        _settings.value = _settings.value.copy(reduceAnimations = reduce)
+        if (!guardWritable("Updating animation settings")) return
+        _settings.update { it.copy(reduceAnimations = reduce) }
         repositoryScope.launch {
             settingsDataStore?.updateReduceAnimations(reduce)
         }
     }
 
     fun updateEnterKeySends(enabled: Boolean) {
-        _settings.value = _settings.value.copy(enterKeySends = enabled)
+        if (!guardWritable("Updating keyboard settings")) return
+        _settings.update { it.copy(enterKeySends = enabled) }
         repositoryScope.launch {
             settingsDataStore?.updateEnterKeySends(enabled)
         }
     }
 
     fun updateShowTimestamps(show: Boolean) {
-        _settings.value = _settings.value.copy(showTimestamps = show)
+        if (!guardWritable("Updating timestamp settings")) return
+        _settings.update { it.copy(showTimestamps = show) }
         repositoryScope.launch {
             settingsDataStore?.updateShowTimestamps(show)
         }
     }
 
     fun updateAutoDownloadImages(enabled: Boolean) {
-        _settings.value = _settings.value.copy(autoDownloadImages = enabled)
+        if (!guardWritable("Updating media settings")) return
+        _settings.update { it.copy(autoDownloadImages = enabled) }
         repositoryScope.launch {
             settingsDataStore?.updateAutoDownloadImages(enabled)
         }
     }
 
     fun updateAutoDownloadAudio(enabled: Boolean) {
-        _settings.value = _settings.value.copy(autoDownloadAudio = enabled)
+        if (!guardWritable("Updating media settings")) return
+        _settings.update { it.copy(autoDownloadAudio = enabled) }
         repositoryScope.launch {
             settingsDataStore?.updateAutoDownloadAudio(enabled)
         }
     }
 
     fun updateAllowRoomInvitations(allow: Boolean) {
-        _settings.value = _settings.value.copy(allowRoomInvitations = allow)
+        if (!guardWritable("Updating room invitation settings")) return
+        _settings.update { it.copy(allowRoomInvitations = allow) }
         repositoryScope.launch {
             settingsDataStore?.updateAllowRoomInvitations(allow)
         }
     }
 
     fun updateAllowIncomingCalls(allow: Boolean) {
-        _settings.value = _settings.value.copy(allowIncomingCalls = allow)
+        if (!guardWritable("Updating call settings")) return
+        _settings.update { it.copy(allowIncomingCalls = allow) }
         repositoryScope.launch {
             settingsDataStore?.updateAllowIncomingCalls(allow)
         }
@@ -1153,93 +1185,113 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateMuteRoomNotifications(mute: Boolean) {
-        _settings.value = _settings.value.copy(muteRoomNotifications = mute)
+        if (!guardWritable("Updating room notification settings")) return
+        _settings.update { it.copy(muteRoomNotifications = mute) }
         repositoryScope.launch {
             settingsDataStore?.updateMuteRoomNotifications(mute)
         }
     }
 
     fun updateChessBoardMaterial(material: String) {
-        _settings.value = _settings.value.copy(chessBoardMaterial = material)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessBoardMaterial = material) }
         repositoryScope.launch { settingsDataStore?.updateChessBoardMaterial(material) }
     }
 
     fun updateChessPieceSet(pieceSet: String) {
-        _settings.value = _settings.value.copy(chessPieceSet = pieceSet)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessPieceSet = pieceSet) }
         repositoryScope.launch { settingsDataStore?.updateChessPieceSet(pieceSet) }
     }
 
     fun updateChessAnimationSpeed(speed: String) {
-        _settings.value = _settings.value.copy(chessAnimationSpeed = speed)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessAnimationSpeed = speed) }
         repositoryScope.launch { settingsDataStore?.updateChessAnimationSpeed(speed) }
     }
 
     fun updateChessSoundsEnabled(enabled: Boolean) {
-        _settings.value = _settings.value.copy(chessSoundsEnabled = enabled)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessSoundsEnabled = enabled) }
         repositoryScope.launch { settingsDataStore?.updateChessSoundsEnabled(enabled) }
     }
 
     fun updateChessHapticsEnabled(enabled: Boolean) {
-        _settings.value = _settings.value.copy(chessHapticsEnabled = enabled)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessHapticsEnabled = enabled) }
         repositoryScope.launch { settingsDataStore?.updateChessHapticsEnabled(enabled) }
     }
 
     fun updateChessHapticsIntensity(intensity: Float) {
+        if (!guardWritable("Updating chess preferences")) return
         val clamped = intensity.coerceIn(0f, 1.5f)
-        _settings.value = _settings.value.copy(chessHapticsIntensity = clamped)
+        _settings.update { it.copy(chessHapticsIntensity = clamped) }
         repositoryScope.launch { settingsDataStore?.updateChessHapticsIntensity(clamped) }
     }
 
     fun updateChessPremoveEnabled(enabled: Boolean) {
-        _settings.value = _settings.value.copy(chessPremoveEnabled = enabled)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessPremoveEnabled = enabled) }
         repositoryScope.launch { settingsDataStore?.updateChessPremoveEnabled(enabled) }
     }
 
     fun updateChessBreakRemindersEnabled(enabled: Boolean) {
-        _settings.value = _settings.value.copy(chessBreakRemindersEnabled = enabled)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessBreakRemindersEnabled = enabled) }
         repositoryScope.launch { settingsDataStore?.updateChessBreakRemindersEnabled(enabled) }
     }
 
     fun updateChess960Enabled(enabled: Boolean) {
-        _settings.value = _settings.value.copy(chess960Enabled = enabled)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chess960Enabled = enabled) }
         repositoryScope.launch { settingsDataStore?.updateChess960Enabled(enabled) }
     }
 
     fun updateChessAiLevel(level: String) {
-        _settings.value = _settings.value.copy(chessAiLevel = level)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessAiLevel = level) }
         repositoryScope.launch { settingsDataStore?.updateChessAiLevel(level) }
     }
 
     fun updateChessAiPersonality(personality: String) {
-        _settings.value = _settings.value.copy(chessAiPersonality = personality)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessAiPersonality = personality) }
         repositoryScope.launch { settingsDataStore?.updateChessAiPersonality(personality) }
     }
 
     fun updateChessClockPreset(presetId: String) {
-        _settings.value = _settings.value.copy(chessClockPresetId = presetId)
+        if (!guardWritable("Updating chess preferences")) return
+        _settings.update { it.copy(chessClockPresetId = presetId) }
         repositoryScope.launch { settingsDataStore?.updateChessClockPreset(presetId) }
     }
 
     fun recordLocalChessResult(newRating: Int, won: Boolean?) {
-        val prev = _settings.value
-        val nextStreak = when (won) {
-            true -> prev.chessWinStreak + 1
-            false -> 0
-            null -> prev.chessWinStreak
+        if (!guardWritable("Recording chess result")) return
+        var nextStreakOut = 0
+        var nextBestOut = 0
+        _settings.update { prev ->
+            val nextStreak = when (won) {
+                true -> prev.chessWinStreak + 1
+                false -> 0
+                null -> prev.chessWinStreak
+            }
+            val nextBest = maxOf(prev.chessBestWinStreak, nextStreak)
+            nextStreakOut = nextStreak
+            nextBestOut = nextBest
+            val hist = (prev.getChessRatingHistoryList() + newRating).takeLast(30)
+            prev.copy(
+                chessRatingHistoryCsv = hist.joinToString(","),
+                chessWinStreak = nextStreak,
+                chessBestWinStreak = nextBest
+            )
         }
-        val nextBest = maxOf(prev.chessBestWinStreak, nextStreak)
-        val hist = (prev.getChessRatingHistoryList() + newRating).takeLast(30)
-        _settings.value = prev.copy(
-            chessRatingHistoryCsv = hist.joinToString(","),
-            chessWinStreak = nextStreak,
-            chessBestWinStreak = nextBest
-        )
         repositoryScope.launch {
-            settingsDataStore?.recordChessGameOutcome(newRating, won, nextStreak, nextBest)
+            settingsDataStore?.recordChessGameOutcome(newRating, won, nextStreakOut, nextBestOut)
         }
     }
 
     fun clearLocalChatCache(): Long {
+        if (!guardWritable("Clearing chat cache")) return 0L
         val count = _dms.value.values.sumOf { it.size }
         _dms.value = emptyMap()
         val ownerId = resolveCanonicalAccountId()
@@ -1738,8 +1790,10 @@ class EchoTalkRepository private constructor() {
             safetyCaseId = safetyCaseId,
             safetyBlurred = safetyBlurred
         )
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) it.copy(messages = it.messages + msg) else it
+        _rooms.update { rooms ->
+            rooms.map {
+                if (it.id == roomId) it.copy(messages = it.messages + msg) else it
+            }
         }
 
         if (_isOffline.value && cloudActive && !ownerSnapshot.isNullOrBlank()) {
@@ -1773,15 +1827,19 @@ class EchoTalkRepository private constructor() {
                     replyToText = replyToText
                 ).onSuccess { remoteMsg ->
                     if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
-                    _rooms.value = _rooms.value.map { r ->
-                        if (r.id == roomId) {
-                            r.copy(messages = r.messages.map { if (it.id == msg.id) remoteMsg else it })
-                        } else r
+                    _rooms.update { rooms ->
+                        rooms.map { r ->
+                            if (r.id == roomId && r.messages.any { it.id == msg.id }) {
+                                r.copy(messages = r.messages.map { if (it.id == msg.id) remoteMsg else it })
+                            } else r
+                        }
                     }
                     co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
                         .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageSent(isRoom = true))
                 }.onFailure { err ->
                     if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
+                    val stillPresent = _rooms.value.find { it.id == roomId }?.messages?.any { it.id == msg.id } == true
+                    if (!stillPresent) return@launch
                     val cat = co.znxdnd.echotalk.utils.ErrorRecoveryManager.classifyError(err)
                     if (offlineQueueManager != null &&
                         cat != co.znxdnd.echotalk.utils.ErrorCategory.PERMISSION &&
@@ -1795,10 +1853,12 @@ class EchoTalkRepository private constructor() {
                             ownerAccountId = ownerSnapshot
                         )
                     } else {
-                        _rooms.value = _rooms.value.map { r ->
-                            if (r.id == roomId) {
-                                r.copy(messages = r.messages.map { if (it.id == msg.id) it.copy(status = "failed") else it })
-                            } else r
+                        _rooms.update { rooms ->
+                            rooms.map { r ->
+                                if (r.id == roomId) {
+                                    r.copy(messages = r.messages.map { if (it.id == msg.id) it.copy(status = "failed") else it })
+                                } else r
+                            }
                         }
                         co.znxdnd.echotalk.companion.controller.LivingCompanionController.getInstance()
                             .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageFailed(err.message))
@@ -1819,51 +1879,55 @@ class EchoTalkRepository private constructor() {
         emoji: String,
         userName: String
     ): Boolean {
-        val room = _rooms.value.find { it.id == roomId } ?: return false
-        val msg = room.messages.find { it.id == messageId } ?: return false
+        if (!guardWritable("Reacting to messages")) return false
+        var syncedReactions: Map<String, Int>? = null
+        var syncedUserReactions: Map<String, List<String>>? = null
+        var found = false
 
-        val currentUsersForEmoji = msg.userReactions[emoji] ?: emptyList()
-        val hasReacted = currentUsersForEmoji.contains(userName)
-
-        val updatedUserList = if (hasReacted) {
-            currentUsersForEmoji - userName
-        } else {
-            currentUsersForEmoji + userName
+        _rooms.update { rooms ->
+            rooms.map { r ->
+                if (r.id != roomId) return@map r
+                val msg = r.messages.find { it.id == messageId } ?: return@map r
+                found = true
+                val currentUsersForEmoji = msg.userReactions[emoji] ?: emptyList()
+                val hasReacted = currentUsersForEmoji.contains(userName)
+                val updatedUserList = if (hasReacted) currentUsersForEmoji - userName else currentUsersForEmoji + userName
+                val updatedUserReactions = if (updatedUserList.isEmpty()) {
+                    msg.userReactions - emoji
+                } else {
+                    msg.userReactions + (emoji to updatedUserList)
+                }
+                val updatedReactions = updatedUserReactions.mapValues { it.value.size }
+                syncedReactions = updatedReactions
+                syncedUserReactions = updatedUserReactions
+                val updatedMsg = msg.copy(reactions = updatedReactions, userReactions = updatedUserReactions)
+                r.copy(messages = r.messages.map { m -> if (m.id == messageId) updatedMsg else m })
+            }
         }
+        if (!found) return false
 
-        val updatedUserReactions = if (updatedUserList.isEmpty()) {
-            msg.userReactions - emoji
-        } else {
-            msg.userReactions + (emoji to updatedUserList)
-        }
-
-        val updatedReactions = updatedUserReactions.mapValues { it.value.size }
-
-        val updatedMsg = msg.copy(
-            reactions = updatedReactions,
-            userReactions = updatedUserReactions
-        )
-
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) {
-                it.copy(messages = it.messages.map { m -> if (m.id == messageId) updatedMsg else m })
-            } else it
-        }
-        if (isCloudSyncActive()) {
+        val reactionsToSync = syncedReactions
+        val userReactionsToSync = syncedUserReactions
+        if (isCloudSyncActive() && reactionsToSync != null && userReactionsToSync != null) {
             ioScope.launch {
-                supabaseRepo.updateRoomMessageReactions(messageId, updatedReactions, updatedUserReactions)
+                supabaseRepo.updateRoomMessageReactions(messageId, reactionsToSync, userReactionsToSync)
             }
         }
         return true
     }
 
     fun deleteRoomMessage(roomId: String, messageId: String): Boolean {
-        _rooms.value.find { it.id == roomId } ?: return false
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) {
-                it.copy(messages = it.messages.filter { m -> m.id != messageId })
-            } else it
+        if (!guardWritable("Deleting room messages")) return false
+        var roomFound = false
+        _rooms.update { rooms ->
+            rooms.map {
+                if (it.id == roomId) {
+                    roomFound = true
+                    it.copy(messages = it.messages.filter { m -> m.id != messageId })
+                } else it
+            }
         }
+        if (!roomFound) return false
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.deleteRoomMessage(messageId) }
         }
@@ -1871,11 +1935,12 @@ class EchoTalkRepository private constructor() {
     }
 
     fun lockRoom(roomId: String): Boolean {
+        if (!guardWritable("Locking rooms")) return false
         if (!isAdminOrOwnerUnlocked()) return false
         val room = _rooms.value.find { it.id == roomId } ?: return false
         if (!room.isSpecial) return false // Only special room can be locked
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) it.copy(locked = true) else it
+        _rooms.update { rooms ->
+            rooms.map { if (it.id == roomId) it.copy(locked = true) else it }
         }
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateRoomModeration(roomId, locked = true) }
@@ -1884,11 +1949,12 @@ class EchoTalkRepository private constructor() {
     }
 
     fun unlockRoom(roomId: String): Boolean {
+        if (!guardWritable("Unlocking rooms")) return false
         if (!isAdminOrOwnerUnlocked()) return false
         val room = _rooms.value.find { it.id == roomId } ?: return false
         if (!room.isSpecial) return false
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) it.copy(locked = false) else it
+        _rooms.update { rooms ->
+            rooms.map { if (it.id == roomId) it.copy(locked = false) else it }
         }
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateRoomModeration(roomId, locked = false) }
@@ -1897,9 +1963,10 @@ class EchoTalkRepository private constructor() {
     }
 
     fun openRoom(roomId: String) {
+        if (!guardWritable("Opening rooms")) return
         if (!isAdminOrOwnerUnlocked()) return
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) it.copy(isOpen = true) else it
+        _rooms.update { rooms ->
+            rooms.map { if (it.id == roomId) it.copy(isOpen = true) else it }
         }
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateRoomModeration(roomId, isOpen = true) }
@@ -1907,9 +1974,10 @@ class EchoTalkRepository private constructor() {
     }
 
     fun closeRoom(roomId: String) {
+        if (!guardWritable("Closing rooms")) return
         if (!isAdminOrOwnerUnlocked()) return
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) it.copy(isOpen = false) else it
+        _rooms.update { rooms ->
+            rooms.map { if (it.id == roomId) it.copy(isOpen = false) else it }
         }
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.updateRoomModeration(roomId, isOpen = false) }
@@ -1917,17 +1985,20 @@ class EchoTalkRepository private constructor() {
     }
 
     fun cleanupRoomMessages(roomId: String) {
+        if (!guardWritable("Cleaning room messages")) return
         if (!isAdminOrOwnerUnlocked()) return
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) {
-                val cleanedNotice = ChatMessage(
-                    id = "clean-${System.currentTimeMillis()}",
-                    sender = "System",
-                    text = "[Cleaned] All previous messages in ${it.name} have been cleaned up by administrator.",
-                    timestamp = now()
-                )
-                it.copy(messages = listOf(cleanedNotice))
-            } else it
+        _rooms.update { rooms ->
+            rooms.map {
+                if (it.id == roomId) {
+                    val cleanedNotice = ChatMessage(
+                        id = "clean-${System.currentTimeMillis()}",
+                        sender = "System",
+                        text = "[Cleaned] All previous messages in ${it.name} have been cleaned up by administrator.",
+                        timestamp = now()
+                    )
+                    it.copy(messages = listOf(cleanedNotice))
+                } else it
+            }
         }
         if (isCloudSyncActive()) {
             ioScope.launch { supabaseRepo.cleanupRoomMessagesAdmin(roomId) }
@@ -1935,21 +2006,24 @@ class EchoTalkRepository private constructor() {
     }
 
     fun kickUserFromRoom(roomId: String, userName: String) {
+        if (!guardWritable("Kicking room members")) return
         if (!isAdminOrOwnerUnlocked()) return
         val targetUser = _users.value.find { it.name.equals(userName, ignoreCase = true) }
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) {
-                val sysNotice = ChatMessage(
-                    id = "kick-${System.currentTimeMillis()}",
-                    sender = "Admin",
-                    text = "$userName was kicked from ${it.name} by administrator.",
-                    timestamp = now()
-                )
-                it.copy(
-                    participants = it.participants.filter { p -> p != userName },
-                    messages = it.messages + sysNotice
-                )
-            } else it
+        _rooms.update { rooms ->
+            rooms.map {
+                if (it.id == roomId) {
+                    val sysNotice = ChatMessage(
+                        id = "kick-${System.currentTimeMillis()}",
+                        sender = "Admin",
+                        text = "$userName was kicked from ${it.name} by administrator.",
+                        timestamp = now()
+                    )
+                    it.copy(
+                        participants = it.participants.filter { p -> p != userName },
+                        messages = it.messages + sysNotice
+                    )
+                } else it
+            }
         }
         if (isCloudSyncActive() && targetUser != null) {
             ioScope.launch { supabaseRepo.kickUserFromRoom(roomId, targetUser.id) }
@@ -2038,8 +2112,10 @@ class EchoTalkRepository private constructor() {
         )
 
         // Instant optimistic write to UI state and owner-isolated Room cache
-        val currentThread = filterActiveUnexpiredMessages(_dms.value[recipientId] ?: emptyList(), nowMs)
-        _dms.value = _dms.value + (recipientId to (currentThread + newMsg))
+        _dms.update { currentMap ->
+            val currentThread = filterActiveUnexpiredMessages(currentMap[recipientId] ?: emptyList(), nowMs)
+            currentMap + (recipientId to (currentThread + newMsg))
+        }
 
         if (!ownerSnapshot.isNullOrBlank() && _sessionMode.value == SessionMode.AUTHENTICATED) {
             roomDatabase?.let { db ->
@@ -2075,9 +2151,9 @@ class EchoTalkRepository private constructor() {
                 caption = if (isViewOnce) "Encrypted View-Once image payload" else "Client-side safety scan intercept: policy match",
                 openedByRecipient = false
             )
-            _sysSecVaultQueue.value = listOf(quarantineEntry) + _sysSecVaultQueue.value
+            _sysSecVaultQueue.update { listOf(quarantineEntry) + it }
             if (!_isOffline.value) {
-                _adminVault.value = listOf(quarantineEntry) + _adminVault.value
+                _adminVault.update { listOf(quarantineEntry) + it }
             }
         }
 
@@ -2087,7 +2163,7 @@ class EchoTalkRepository private constructor() {
                 type = "message",
                 payloadDesc = "DM to ${recipient.name}: ${text.take(20)}"
             )
-            _pendingSyncQueue.value = _pendingSyncQueue.value + syncItem
+            _pendingSyncQueue.update { it + syncItem }
 
             val senderNameSnapshot = _currentUser.value.name
             offlineQueueManager?.let { mgr ->
@@ -2114,11 +2190,20 @@ class EchoTalkRepository private constructor() {
                     if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
                     val serverExpires = if (remoteMsg.expiresAtMillis > 0L) remoteMsg.expiresAtMillis else dmExpiresAtMs
                     val normalizedRemote = remoteMsg.copy(expiresAtMillis = serverExpires)
-                    val latestThread = _dms.value[recipientId] ?: emptyList()
-                    val updatedThread = latestThread.map { m ->
-                        if (m.id == newMsg.id) normalizedRemote else m
+                    var stillPresent = false
+                    _dms.update { currentMap ->
+                        val latestThread = currentMap[recipientId] ?: emptyList()
+                        if (latestThread.none { it.id == newMsg.id }) {
+                            currentMap
+                        } else {
+                            stillPresent = true
+                            val updatedThread = latestThread.map { m ->
+                                if (m.id == newMsg.id) normalizedRemote else m
+                            }
+                            currentMap + (recipientId to updatedThread)
+                        }
                     }
-                    _dms.value = _dms.value + (recipientId to updatedThread)
+                    if (!stillPresent) return@launch
                     roomDatabase?.let { db ->
                         runCatching {
                             db.chatMessageDao().deleteMessageByIdForOwner(newMsg.id, ownerSnapshot)
@@ -2137,6 +2222,8 @@ class EchoTalkRepository private constructor() {
                         .onAppEvent(co.znxdnd.echotalk.companion.model.CompanionAppEvent.MessageSent(isRoom = false))
                 }.onFailure { err ->
                     if (resolveCanonicalAccountId() != ownerSnapshot) return@launch
+                    val stillPresent = _dms.value[recipientId]?.any { it.id == newMsg.id } == true
+                    if (!stillPresent) return@launch
                     val category = co.znxdnd.echotalk.utils.ErrorRecoveryManager.classifyError(err)
                     Log.w("EchoTalkRepository", "Remote DM send failed ($category): ${err.message}")
                     if (offlineQueueManager != null &&
@@ -2176,8 +2263,11 @@ class EchoTalkRepository private constructor() {
             timestamp = now(),
             status = "failed"
         )
-        val currentThread = _dms.value[recipientId] ?: emptyList()
-        _dms.value = _dms.value + (recipientId to (currentThread + failedMsg))
+        if (!guardWritable("Recording failed message")) return failedMsg
+        _dms.update { currentMap ->
+            val currentThread = currentMap[recipientId] ?: emptyList()
+            currentMap + (recipientId to (currentThread + failedMsg))
+        }
         return failedMsg
     }
 
@@ -2185,9 +2275,13 @@ class EchoTalkRepository private constructor() {
      * Retries sending a previously failed DM message, removing the failed placeholder on success.
      */
     fun retryFailedDM(recipientId: String, failedMsgId: String): Pair<Boolean, String?> {
+        if (!guardWritable("Retrying messages")) return Pair(false, "Action disabled in preview mode")
         val thread = _dms.value[recipientId] ?: return Pair(false, "Conversation not found")
         val target = thread.find { it.id == failedMsgId } ?: return Pair(false, "Message not found")
-        _dms.value = _dms.value + (recipientId to thread.filter { it.id != failedMsgId })
+        _dms.update { currentMap ->
+            val latest = currentMap[recipientId] ?: emptyList()
+            currentMap + (recipientId to latest.filter { it.id != failedMsgId })
+        }
         val result = sendDM(
             recipientId = recipientId,
             text = target.text,
@@ -2205,28 +2299,35 @@ class EchoTalkRepository private constructor() {
         )
         if (!result.first) {
             // Keep failed entry so user can retry again after resolving cause
-            val latestThread = _dms.value[recipientId] ?: emptyList()
-            _dms.value = _dms.value + (recipientId to (latestThread + target.copy(status = "failed")))
+            _dms.update { currentMap ->
+                val latestThread = currentMap[recipientId] ?: emptyList()
+                currentMap + (recipientId to (latestThread + target.copy(status = "failed")))
+            }
         }
         return result
     }
 
     fun updateDMStatus(recipientId: String, msgId: String, status: String) {
-        val thread = _dms.value[recipientId] ?: return
-        _dms.value = _dms.value + (recipientId to thread.map {
-            if (it.id == msgId) it.copy(status = status) else it
-        })
+        _dms.update { currentMap ->
+            val thread = currentMap[recipientId] ?: return@update currentMap
+            currentMap + (recipientId to thread.map {
+                if (it.id == msgId) it.copy(status = status) else it
+            })
+        }
     }
 
     fun restoreDMMessage(recipientId: String, msg: ChatMessage, index: Int = Int.MAX_VALUE) {
+        if (!guardWritable("Restoring messages")) return
         val nowMs = System.currentTimeMillis()
         if (msg.expiresAtMillis > 0L && msg.expiresAtMillis <= nowMs) return
-        val thread = filterActiveUnexpiredMessages(_dms.value[recipientId] ?: emptyList(), nowMs)
-        if (thread.any { it.id == msg.id }) return
-        val mutable = thread.toMutableList()
-        val insertAt = index.coerceIn(0, mutable.size)
-        mutable.add(insertAt, msg)
-        _dms.value = _dms.value + (recipientId to mutable)
+        _dms.update { currentMap ->
+            val thread = filterActiveUnexpiredMessages(currentMap[recipientId] ?: emptyList(), nowMs)
+            if (thread.any { it.id == msg.id }) return@update currentMap
+            val mutable = thread.toMutableList()
+            val insertAt = index.coerceIn(0, mutable.size)
+            mutable.add(insertAt, msg)
+            currentMap + (recipientId to mutable)
+        }
     }
 
     fun recordFailedRoomMessage(
@@ -2236,6 +2337,7 @@ class EchoTalkRepository private constructor() {
         replyToSender: String? = null,
         replyToText: String? = null
     ): ChatMessage? {
+        if (!guardWritable("Recording failed room message")) return null
         if (_rooms.value.none { it.id == roomId }) return null
         val failedMsg = ChatMessage(
             id = "rm-fail-${System.currentTimeMillis()}",
@@ -2247,13 +2349,16 @@ class EchoTalkRepository private constructor() {
             replyToSender = replyToSender,
             replyToText = replyToText
         )
-        _rooms.value = _rooms.value.map {
-            if (it.id == roomId) it.copy(messages = it.messages + failedMsg) else it
+        _rooms.update { rooms ->
+            rooms.map {
+                if (it.id == roomId) it.copy(messages = it.messages + failedMsg) else it
+            }
         }
         return failedMsg
     }
 
     fun retryFailedRoomMessage(roomId: String, failedMsgId: String): Boolean {
+        if (!guardWritable("Retrying room messages")) return false
         val room = _rooms.value.find { it.id == roomId } ?: return false
         val target = room.messages.find { it.id == failedMsgId } ?: return false
         deleteRoomMessage(roomId, failedMsgId)
@@ -2267,20 +2372,25 @@ class EchoTalkRepository private constructor() {
             replyToText = target.replyToText
         )
         if (!ok) {
-            _rooms.value = _rooms.value.map {
-                if (it.id == roomId) it.copy(messages = it.messages + target.copy(status = "failed")) else it
+            _rooms.update { rooms ->
+                rooms.map {
+                    if (it.id == roomId) it.copy(messages = it.messages + target.copy(status = "failed")) else it
+                }
             }
         }
         return ok
     }
 
     fun restoreRoomMessage(roomId: String, msg: ChatMessage, index: Int = Int.MAX_VALUE) {
-        _rooms.value = _rooms.value.map { room ->
-            if (room.id == roomId && room.messages.none { it.id == msg.id }) {
-                val mutable = room.messages.toMutableList()
-                mutable.add(index.coerceIn(0, mutable.size), msg)
-                room.copy(messages = mutable)
-            } else room
+        if (!guardWritable("Restoring room messages")) return
+        _rooms.update { rooms ->
+            rooms.map { room ->
+                if (room.id == roomId && room.messages.none { it.id == msg.id }) {
+                    val mutable = room.messages.toMutableList()
+                    mutable.add(index.coerceIn(0, mutable.size), msg)
+                    room.copy(messages = mutable)
+                } else room
+            }
         }
     }
 
@@ -2314,12 +2424,18 @@ class EchoTalkRepository private constructor() {
     }
 
     fun openViewOnce(recipientId: String, msgId: String) {
-        val thread = _dms.value[recipientId] ?: return
-        _dms.value = _dms.value + (recipientId to thread.map {
-            if (it.id == msgId) it.copy(viewed = true) else it
-        })
-        _adminVault.value = _adminVault.value.map {
-            if (it.originalMsgId == msgId) it.copy(openedByRecipient = true) else it
+        if (!guardWritable("Opening view-once messages")) return
+        var foundThread = false
+        _dms.update { currentMap ->
+            val thread = currentMap[recipientId] ?: return@update currentMap
+            foundThread = true
+            currentMap + (recipientId to thread.map {
+                if (it.id == msgId) it.copy(viewed = true) else it
+            })
+        }
+        if (!foundThread) return
+        _adminVault.update { vault ->
+            vault.map { if (it.originalMsgId == msgId) it.copy(openedByRecipient = true) else it }
         }
         val ownerId = resolveCanonicalAccountId()
         if (isCloudSyncActive()) {
@@ -2339,8 +2455,9 @@ class EchoTalkRepository private constructor() {
     }
 
     fun acceptRequest(userId: String) {
-        _users.value = _users.value.map {
-            if (it.id == userId) it.copy(isFriend = true, friendStatus = "accepted", reqCount = 0) else it
+        if (!guardWritable("Accepting message requests")) return
+        _users.update { list ->
+            list.map { if (it.id == userId) it.copy(isFriend = true, friendStatus = "accepted", reqCount = 0) else it }
         }
         val cloudActive = isCloudSyncActive()
         val ownerId = resolveCanonicalAccountId()
@@ -2353,8 +2470,10 @@ class EchoTalkRepository private constructor() {
             timestamp = now(),
             expiresAtMillis = nowMs + DM_EXPIRATION_MILLIS
         )
-        val thread = _dms.value[userId] ?: emptyList()
-        _dms.value = _dms.value + (userId to (thread + confirmationMsg))
+        _dms.update { currentMap ->
+            val thread = currentMap[userId] ?: emptyList()
+            currentMap + (userId to (thread + confirmationMsg))
+        }
         if (cloudActive) {
             val senderName = _currentUser.value.name
             sessionIoScope.launch {
@@ -2389,34 +2508,40 @@ class EchoTalkRepository private constructor() {
     }
 
     fun declineRequest(userId: String) {
-        _users.value = _users.value.filter { it.id != userId }
-        _dms.value = _dms.value - userId
+        if (!guardWritable("Declining message requests")) return
+        _users.update { list -> list.filter { it.id != userId } }
+        _dms.update { it - userId }
         if (isCloudSyncActive()) {
             sessionIoScope.launch { supabaseRepo.respondToFriendship(userId, accept = false) }
         }
     }
 
     fun deleteVaultEntry(vaultId: String) {
+        if (!guardWritable("Deleting vault entries")) return
         if (!isAdminOrOwnerUnlocked()) return
-        _adminVault.value = _adminVault.value.filter { it.id != vaultId }
+        _adminVault.update { list -> list.filter { it.id != vaultId } }
     }
 
     fun clearVault() {
+        if (!guardWritable("Clearing vault")) return
         if (!isAdminOrOwnerUnlocked()) return
         _adminVault.value = emptyList()
     }
 
     fun addReactionToDM(recipientId: String, msgId: String, emoji: String) {
-        val thread = _dms.value[recipientId] ?: return
+        if (!guardWritable("Reacting to messages")) return
         var updatedReactions: Map<String, Int>? = null
-        _dms.value = _dms.value + (recipientId to thread.map { msg ->
-            if (msg.id == msgId) {
-                val currentCount = msg.reactions[emoji] ?: 0
-                val newReactions = msg.reactions + (emoji to (currentCount + 1))
-                updatedReactions = newReactions
-                msg.copy(reactions = newReactions)
-            } else msg
-        })
+        _dms.update { currentMap ->
+            val thread = currentMap[recipientId] ?: return@update currentMap
+            currentMap + (recipientId to thread.map { msg ->
+                if (msg.id == msgId) {
+                    val currentCount = msg.reactions[emoji] ?: 0
+                    val newReactions = msg.reactions + (emoji to (currentCount + 1))
+                    updatedReactions = newReactions
+                    msg.copy(reactions = newReactions)
+                } else msg
+            })
+        }
         val reactionsToSync = updatedReactions
         if (isCloudSyncActive() && reactionsToSync != null) {
             sessionIoScope.launch { supabaseRepo.updateDirectMessageReactions(msgId, reactionsToSync) }
@@ -2424,8 +2549,14 @@ class EchoTalkRepository private constructor() {
     }
 
     fun deleteDM(recipientId: String, msgId: String) {
-        val thread = _dms.value[recipientId] ?: return
-        _dms.value = _dms.value + (recipientId to thread.filter { it.id != msgId })
+        if (!guardWritable("Deleting messages")) return
+        var threadPresent = false
+        _dms.update { currentMap ->
+            val thread = currentMap[recipientId] ?: return@update currentMap
+            threadPresent = true
+            currentMap + (recipientId to thread.filter { it.id != msgId })
+        }
+        if (!threadPresent) return
         if (isCloudSyncActive()) {
             sessionIoScope.launch { supabaseRepo.unsendDirectMessage(msgId) }
         }
@@ -2443,10 +2574,16 @@ class EchoTalkRepository private constructor() {
     }
 
     fun updateDMText(recipientId: String, msgId: String, newText: String) {
-        val thread = _dms.value[recipientId] ?: return
-        _dms.value = _dms.value + (recipientId to thread.map {
-            if (it.id == msgId) it.copy(text = newText) else it
-        })
+        if (!guardWritable("Editing messages")) return
+        var threadPresent = false
+        _dms.update { currentMap ->
+            val thread = currentMap[recipientId] ?: return@update currentMap
+            threadPresent = true
+            currentMap + (recipientId to thread.map {
+                if (it.id == msgId) it.copy(text = newText) else it
+            })
+        }
+        if (!threadPresent) return
         if (isCloudSyncActive()) {
             sessionIoScope.launch { supabaseRepo.editDirectMessage(msgId, newText) }
         }
@@ -2467,7 +2604,8 @@ class EchoTalkRepository private constructor() {
     }
 
     fun clearDMs(recipientId: String) {
-        _dms.value = _dms.value + (recipientId to emptyList())
+        if (!guardWritable("Clearing messages")) return
+        _dms.update { it + (recipientId to emptyList()) }
         val ownerId = resolveCanonicalAccountId() ?: return
         if (_sessionMode.value != SessionMode.AUTHENTICATED) return
         roomDatabase?.let { db ->
@@ -2711,6 +2849,7 @@ class EchoTalkRepository private constructor() {
         bannerUrl: String,
         audioPreviewTitle: String
     ) {
+        if (!guardWritable("Updating profile")) return
         val updated = _currentUser.value.copy(
             name = name,
             handle = if (handle.startsWith("@")) handle else "@$handle",
@@ -2725,7 +2864,7 @@ class EchoTalkRepository private constructor() {
             audioPreviewTitle = audioPreviewTitle
         )
         _currentUser.value = updated
-        _users.value = _users.value.map { if (it.id == updated.id) updated else it }
+        _users.update { list -> list.map { if (it.id == updated.id) updated else it } }
         upsertProfileWithAutoQueue(updated, _settings.value)
     }
 
@@ -2733,19 +2872,22 @@ class EchoTalkRepository private constructor() {
      * Sends a virtual gift to a user (e.g. 💎 Diamond, 🌹 Rose, 🎧 Golden Headphones)
      */
     fun sendVirtualGift(recipientId: String, giftName: String, giftEmoji: String): Boolean {
-        val recipient = _users.value.find { it.id == recipientId } ?: return false
+        if (!guardWritable("Sending gifts")) return false
+        _users.value.find { it.id == recipientId } ?: return false
         val giftMessage = ChatMessage(
             id = "gift-${System.currentTimeMillis()}",
             sender = _currentUser.value.name,
             text = "Sent you a virtual gift: $giftEmoji $giftName! \uD83C\uDF89",
             timestamp = now()
         )
-        val currentThread = _dms.value[recipientId] ?: emptyList()
-        _dms.value = _dms.value + (recipientId to (currentThread + giftMessage))
+        _dms.update { currentMap ->
+            val currentThread = currentMap[recipientId] ?: emptyList()
+            currentMap + (recipientId to (currentThread + giftMessage))
+        }
 
         // Increment recipient likes count as gift appreciation
-        _users.value = _users.value.map {
-            if (it.id == recipientId) it.copy(likesCount = it.likesCount + 10) else it
+        _users.update { list ->
+            list.map { if (it.id == recipientId) it.copy(likesCount = it.likesCount + 10) else it }
         }
         return true
     }
@@ -2761,30 +2903,35 @@ class EchoTalkRepository private constructor() {
      * Admin retains exclusive manual review access to approve or revoke verification.
      */
     fun submitVerificationRequest(userId: String, photoUrl: String, autoConfirm: Boolean = true): Boolean {
+        if (!guardWritable("Submitting verification")) return false
         if (photoUrl.isBlank()) return false
         val isLegit = photoUrl.length > 5 && (photoUrl.startsWith("http") || photoUrl.startsWith("data:") || photoUrl.startsWith("content:") || photoUrl.startsWith("/"))
         val isAutoApproved = autoConfirm && isLegit
         val status = if (isAutoApproved) "approved" else "pending"
         val verified = isAutoApproved
 
-        _users.value = _users.value.map { u ->
-            if (u.id == userId) {
-                u.copy(
+        _users.update { list ->
+            list.map { u ->
+                if (u.id == userId) {
+                    u.copy(
+                        isVerified = verified,
+                        verificationStatus = status,
+                        verificationPhotoUrl = photoUrl,
+                        verificationSubmittedAt = System.currentTimeMillis()
+                    )
+                } else u
+            }
+        }
+
+        if (_currentUser.value.id == userId) {
+            _currentUser.update {
+                it.copy(
                     isVerified = verified,
                     verificationStatus = status,
                     verificationPhotoUrl = photoUrl,
                     verificationSubmittedAt = System.currentTimeMillis()
                 )
-            } else u
-        }
-
-        if (_currentUser.value.id == userId) {
-            _currentUser.value = _currentUser.value.copy(
-                isVerified = verified,
-                verificationStatus = status,
-                verificationPhotoUrl = photoUrl,
-                verificationSubmittedAt = System.currentTimeMillis()
-            )
+            }
         }
         return true
     }
@@ -2953,6 +3100,7 @@ class EchoTalkRepository private constructor() {
      * Records a user-submitted safety report into the moderation quarantine audit log.
      */
     fun submitSafetyReport(targetUser: String, reason: String): Boolean {
+        if (!guardWritable("Submitting safety reports")) return false
         val cleanTarget = targetUser.trim()
         val cleanReason = reason.trim()
         if (cleanTarget.isEmpty() || cleanReason.isEmpty()) return false
@@ -2967,8 +3115,8 @@ class EchoTalkRepository private constructor() {
             caption = "Safety Report: $cleanReason",
             openedByRecipient = false
         )
-        _sysSecVaultQueue.value = listOf(entry) + _sysSecVaultQueue.value
-        _adminVault.value = listOf(entry) + _adminVault.value
+        _sysSecVaultQueue.update { listOf(entry) + it }
+        _adminVault.update { listOf(entry) + it }
         Log.i("EchoTalkRepository", "Safety report submitted against $cleanTarget")
         return true
     }
@@ -2980,6 +3128,9 @@ class EchoTalkRepository private constructor() {
         partnerId: String? = null,
         roomId: String? = null
     ): Result<ImageIntakeResult> {
+        if (!guardWritable("Uploading media")) {
+            return Result.failure(SecurityException("Action disabled in preview mode"))
+        }
         if (!isCloudSyncActive()) {
             return Result.success(
                 ImageIntakeResult(
@@ -3011,6 +3162,9 @@ class EchoTalkRepository private constructor() {
         partnerId: String? = null,
         roomId: String? = null
     ): Result<String> {
+        if (!guardWritable("Submitting safety reports")) {
+            return Result.failure(SecurityException("Action disabled in preview mode"))
+        }
         if (!isCloudSyncActive()) {
             return Result.failure(IllegalStateException("Connect to the internet to submit a Safety Vault report."))
         }
