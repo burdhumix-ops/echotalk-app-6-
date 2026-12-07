@@ -8,6 +8,7 @@ import co.znxdnd.echotalk.auth.ParsedIdentifier
 import co.znxdnd.echotalk.auth.RateLimitAuthException
 import co.znxdnd.echotalk.auth.UsernameValidator
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.providers.Google
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.providers.builtin.IDToken
@@ -237,6 +238,88 @@ class SupabaseAuthService private constructor(private val context: Context) {
             Result.success(mapped)
         } catch (e: RestException) {
             Result.failure(parseRestExceptionFailure(e))
+        } catch (e: Exception) {
+            Result.failure(mapAuthThrowable(e))
+        }
+    }
+
+    /**
+     * Starts password-based signup and reports whether email verification is required.
+     * A missing session is expected while Supabase email confirmation is enabled.
+     */
+    suspend fun requestSignUpEmailOtp(email: String, password: String): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            val client = SupabaseClientProvider.getClientOrNull()
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Backend is not configured. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Secrets.")
+                )
+            val cleanEmail = email.trim()
+            try {
+                client.auth.signUpWith(Email) {
+                    this.email = cleanEmail
+                    this.password = password
+                    data = buildJsonObject {
+                        put("full_name", "EchoTalker")
+                        put("name", "EchoTalker")
+                    }
+                }
+
+                // Supabase creates no session until the signup OTP is verified when
+                // Confirm email is enabled. If confirmation is disabled, keep the
+                // existing immediate-sign-in behavior instead of trapping the user.
+                val sessionUser = client.auth.currentSessionOrNull()?.user
+                val alreadySignedIn = sessionUser?.email?.equals(cleanEmail, ignoreCase = true) == true
+                if (alreadySignedIn && sessionUser != null) {
+                    _currentUser.value = SupabaseAuthUser(
+                        id = sessionUser.id,
+                        email = sessionUser.email,
+                        displayName = sessionUser.userMetadata?.get("full_name")?.toString()?.trim('"')
+                    )
+                }
+                Result.success(!alreadySignedIn)
+            } catch (e: Exception) {
+                Result.failure(mapAuthThrowable(e))
+            }
+        }
+
+    /** Verifies the six-digit signup code and establishes the Supabase session. */
+    suspend fun verifySignUpEmailOtp(email: String, token: String): Result<SupabaseAuthUser> =
+        withContext(Dispatchers.IO) {
+            val client = SupabaseClientProvider.getClientOrNull()
+                ?: return@withContext Result.failure(
+                    IllegalStateException("Backend is not configured. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Secrets.")
+                )
+            try {
+                client.auth.verifyEmailOtp(
+                    type = OtpType.Email.SIGNUP,
+                    email = email.trim(),
+                    token = token.trim()
+                )
+                val user = client.auth.currentUserOrNull()
+                    ?: return@withContext Result.failure(
+                        IllegalStateException("Email code was accepted, but Supabase did not return an active session. Please try signing in.")
+                    )
+                val mapped = SupabaseAuthUser(
+                    id = user.id,
+                    email = user.email,
+                    displayName = user.userMetadata?.get("full_name")?.toString()?.trim('"')
+                )
+                _currentUser.value = mapped
+                Result.success(mapped)
+            } catch (e: Exception) {
+                Result.failure(mapAuthThrowable(e))
+            }
+        }
+
+    /** Resends the original signup confirmation code; it never creates another account. */
+    suspend fun resendSignUpEmailOtp(email: String): Result<Unit> = withContext(Dispatchers.IO) {
+        val client = SupabaseClientProvider.getClientOrNull()
+            ?: return@withContext Result.failure(
+                IllegalStateException("Backend is not configured. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY in Secrets.")
+            )
+        try {
+            client.auth.resendEmail(OtpType.Email.SIGNUP, email.trim())
+            Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(mapAuthThrowable(e))
         }
