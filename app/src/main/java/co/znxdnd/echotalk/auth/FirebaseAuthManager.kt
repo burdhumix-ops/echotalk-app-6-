@@ -542,6 +542,107 @@ class FirebaseAuthManager private constructor(private val context: Context) {
     }
 
     /**
+     * Requests a signup verification code when Supabase email confirmation is enabled.
+     * Firebase / local-test fallback keeps its existing immediate signup behavior.
+     *
+     * @return true when the UI must collect a Supabase email OTP; false when already signed in.
+     */
+    suspend fun requestSignUpEmailVerification(email: String, password: String): Result<Boolean> =
+        withContext(Dispatchers.IO) {
+            _isLoading.value = true
+            _authError.value = null
+            try {
+                if (!isRobolectricEnvironment() && SupabaseConfig.isConfigured) {
+                    val result = supabaseAuth.requestSignUpEmailOtp(email, password)
+                    result.fold(
+                        onSuccess = { requiresOtp ->
+                            if (!requiresOtp) {
+                                val user = supabaseAuth.currentUser.value
+                                    ?: return@withContext Result.failure(
+                                        IllegalStateException("Signup completed, but no active Supabase user was returned.")
+                                    )
+                                _supabaseUserId.value = user.id
+                                _isSignedIn.value = true
+                                _userEmail.value = user.email ?: email.trim()
+                                _userDisplayName.value = user.displayName ?: "EchoTalker"
+                                EchoTalkRepository.getInstance().activateAuthenticatedSessionSuspend(
+                                    canonicalUid = user.id,
+                                    initialUser = User(
+                                        id = user.id,
+                                        name = user.displayName?.ifBlank { "EchoTalker" } ?: "EchoTalker",
+                                        role = "member"
+                                    ),
+                                    firebaseUid = _currentUser.value?.uid
+                                )
+                            }
+                            Result.success(requiresOtp)
+                        },
+                        onFailure = { error ->
+                            val message = parseAuthErrorMessage(error)
+                            _authError.value = message
+                            Result.failure(if (error is RateLimitAuthException) error else Exception(message, error))
+                        }
+                    )
+                } else {
+                    signUpWithEmail(email, password, "").map { false }
+                }
+            } finally {
+                _isLoading.value = false
+            }
+        }
+
+    /** Validates a signup OTP, then activates the normal authenticated app session. */
+    suspend fun verifySignUpEmailVerification(email: String, code: String): Result<String> =
+        withContext(Dispatchers.IO) {
+            _isLoading.value = true
+            _authError.value = null
+            try {
+                val result = supabaseAuth.verifySignUpEmailOtp(email, code)
+                result.fold(
+                    onSuccess = { user ->
+                        _supabaseUserId.value = user.id
+                        _isSignedIn.value = true
+                        _userEmail.value = user.email ?: email.trim()
+                        _userDisplayName.value = user.displayName ?: "EchoTalker"
+                        EchoTalkRepository.getInstance().activateAuthenticatedSessionSuspend(
+                            canonicalUid = user.id,
+                            initialUser = User(
+                                id = user.id,
+                                name = user.displayName?.ifBlank { "EchoTalker" } ?: "EchoTalker",
+                                role = "member"
+                            ),
+                            firebaseUid = _currentUser.value?.uid
+                        )
+                        val gate = checkAndRecordReactivationIfConfigured()
+                        if (gate.isFailure) {
+                            Result.failure(
+                                gate.exceptionOrNull()
+                                    ?: SecurityException(AuthConstants.ACCOUNT_UNAVAILABLE_MESSAGE)
+                            )
+                        } else {
+                            Result.success(user.id)
+                        }
+                    },
+                    onFailure = { error ->
+                        val message = parseAuthErrorMessage(error)
+                        _authError.value = message
+                        Result.failure(if (error is RateLimitAuthException) error else Exception(message, error))
+                    }
+                )
+            } finally {
+                _isLoading.value = false
+            }
+        }
+
+    suspend fun resendSignUpEmailVerification(email: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            val result = supabaseAuth.resendSignUpEmailOtp(email)
+            result.onFailure { error ->
+                _authError.value = parseAuthErrorMessage(error)
+            }
+        }
+
+    /**
      * Step 1 of 3-step account creation: registers with email & password (min 8 chars).
      */
     suspend fun signUpAccountStep1(email: String, password: String): Result<String> {
