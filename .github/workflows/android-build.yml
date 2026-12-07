@@ -54,10 +54,12 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Configure and validate Android build secrets
+      - name: Configure and validate Android build client configuration
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          # Supabase URL and publishable key are client-side credentials by design.
+          # Keep optional Actions overrides, but allow builds without manually-created secrets.
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://tifdmhqhoeiqcbqjcchu.supabase.co' }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_yz5sxkQCYrKR1KlpGPzwlA_lm0rVY6S' }}
           GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
         run: |
           python3 - <<'PY'
