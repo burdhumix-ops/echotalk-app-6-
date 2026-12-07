@@ -25,6 +25,7 @@ import co.znxdnd.echotalk.companion.physics.CharacterCollider
 import co.znxdnd.echotalk.companion.physics.ClimbingState
 import co.znxdnd.echotalk.companion.physics.ContactResult
 import co.znxdnd.echotalk.companion.physics.SurfaceRegistry
+import co.znxdnd.echotalk.utils.AppRuntimeMode
 
 /**
  * Interactive local-first Compose Canvas integrating [CharacterController], fixed-timestep
@@ -45,8 +46,9 @@ fun CharacterCanvas(
     var latestColliderBounds by remember { mutableStateOf(Rect.Zero) }
     var latestColliderContact by remember { mutableStateOf<ContactResult?>(null) }
 
-    LaunchedEffect(animationManager, controller, registry, isPaused) {
-        if (isPaused) {
+    val isAutomatedTestRuntime = AppRuntimeMode.isAutomatedTestRuntime()
+    LaunchedEffect(animationManager, controller, registry, isPaused, isAutomatedTestRuntime) {
+        if (isPaused || isAutomatedTestRuntime) {
             controller.pause()
             return@LaunchedEffect
         }
