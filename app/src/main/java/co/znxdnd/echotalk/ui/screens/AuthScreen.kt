@@ -396,6 +396,13 @@ fun AuthScreen(
                         haptics.performPixelClick(view)
                         authViewModel.submitCreateAccountStep1()
                     },
+                    onOtpChange = authViewModel::onSignUpOtpChanged,
+                    onVerifyOtp = {
+                        focusManager.clearFocus()
+                        haptics.performPixelClick(view)
+                        authViewModel.submitSignUpEmailOtp()
+                    },
+                    onResendOtp = authViewModel::resendSignUpEmailOtp,
                     onUsernameChange = authViewModel::onSignUpUsernameChanged,
                     onUsernameFocusLost = authViewModel::onSignUpUsernameFocusLost,
                     onSelectSuggestion = { suggestion ->
@@ -811,6 +818,9 @@ private fun CreateAccountFlow(
     onPasswordFocusLost: () -> Unit,
     onTogglePasswordVisibility: () -> Unit,
     onSubmitStep1: () -> Unit,
+    onOtpChange: (String) -> Unit,
+    onVerifyOtp: () -> Unit,
+    onResendOtp: () -> Unit,
     onUsernameChange: (String) -> Unit,
     onUsernameFocusLost: () -> Unit,
     onSelectSuggestion: (String) -> Unit,
@@ -1086,8 +1096,106 @@ private fun CreateAccountFlow(
                         }
                     }
                 }
+                2 -> {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Verify your email",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Enter the six-digit code we sent to ${uiState.signUpEmail}.",
+                            fontSize = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        OutlinedTextField(
+                            value = uiState.signUpOtp,
+                            onValueChange = onOtpChange,
+                            label = { Text("Email verification code", fontSize = 15.sp) },
+                            placeholder = { Text("123456", fontSize = 15.sp) },
+                            leadingIcon = {
+                                Icon(Icons.Default.Email, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            },
+                            isError = uiState.signUpOtpError != null,
+                            supportingText = {
+                                val message = uiState.signUpOtpError ?: uiState.signUpStatusMessage
+                                if (message != null) {
+                                    Text(
+                                        text = message,
+                                        fontSize = 13.sp,
+                                        color = if (uiState.signUpOtpError != null) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        }
+                                    )
+                                }
+                            },
+                            enabled = !uiState.isLoading,
+                            singleLine = true,
+                            textStyle = fieldTextStyle,
+                            keyboardOptions = KeyboardOptions(
+                                autoCorrectEnabled = false,
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = onVerifyOtp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 56.dp)
+                                .testTag("signup_otp_input"),
+                            shape = fieldShape
+                        )
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        val verifyInteraction = remember { MutableInteractionSource() }
+                        Button(
+                            onClick = onVerifyOtp,
+                            enabled = !uiState.isLoading && uiState.signUpOtp.length == 6,
+                            interactionSource = verifyInteraction,
+                            shape = buttonShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .pressScale(verifyInteraction, enabled = !uiState.isLoading)
+                                .testTag("signup_verify_email_button")
+                        ) {
+                            if (uiState.isLoading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    strokeWidth = 2.5.dp
+                                )
+                            } else {
+                                Text("Verify email", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        TextButton(
+                            onClick = onResendOtp,
+                            enabled = !uiState.isLoading,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("signup_resend_otp_button")
+                        ) {
+                            Text(
+                                text = "Resend code",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
                 else -> {
-                    // Step 2: Username + Optional Photo with Skip (then Step 3 hands off to Onboarding)
+                    // Step 3: Username + Optional Photo with Skip (then hand off to Onboarding)
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Text(
                             text = "Pick your handle & photo",
